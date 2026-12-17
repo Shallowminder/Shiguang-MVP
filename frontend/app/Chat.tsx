@@ -111,7 +111,7 @@ export function Chat({ open }: { open: (id: string) => void }) {
       <div aria-live="polite">
         {history.map(({ q, answer: a }) => (
           <section key={a.id} className="my-8 space-y-4">
-            <div className="ml-auto bg-[#e5ede1] rounded-2xl px-5 py-3 w-fit max-w-[90%]">
+            <div className="ml-auto bg-indigo-400/20 rounded-2xl px-5 py-3 w-fit max-w-[90%]">
               {q}
             </div>
             <div className="text-base">{a.message}</div>

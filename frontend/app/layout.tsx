@@ -1,3 +1,4 @@
+import Dust from "./Dust";
 import "./globals.css";
 export const metadata = {
   title: "拾光 · 个人记忆",
@@ -6,7 +7,10 @@ export const metadata = {
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="zh-CN">
-      <body>{children}</body>
+      <body>
+        <Dust />
+        {children}
+      </body>
     </html>
   );
 }
