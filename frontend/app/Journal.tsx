@@ -1,12 +1,12 @@
 "use client";
 import Link from "next/link";
+import { Sidebar } from "./Sidebar";
 import { Chat } from "./Chat";
 import { Memory } from "./Memory";
 import { Detail } from "./Detail";
 import { useState, useEffect, FormEvent } from "react";
 import {
   Orbit,
-  LogOut,
   LockKeyhole,
   ArrowRight,
   ArrowUpRight,
@@ -121,7 +121,7 @@ export function Journal({ section = 0 }: { section?: number }) {
     api("/me")
       .then((v) => {
         setUser(v.name);
-        if (section < 2) refresh();
+        refresh();
       })
       .catch(() => setUser(""));
   }, [section]);
@@ -148,34 +148,13 @@ export function Journal({ section = 0 }: { section?: number }) {
     return <main className="p-20 text-center">{err || "正在打开拾光…"}</main>;
   if (!user) return <Login privacy={privacy} />;
   return (
-    <>
-      <header>
-        <div>
-          {logo}
-          <nav>
-            {["首页", "我的记录", "我的记忆", "记忆对话"].map((name, i) => (
-              <Link
-                key={i}
-                className={section === i ? "active" : ""}
-                href={["/", "/records", "/memory", "/chat"][i]}
-              >
-                {name}
-              </Link>
-            ))}
-          </nav>
-          <button
-            className="account"
-            title="退出登录"
-            onClick={async () => {
-              await api("/logout", {});
-              location.replace("/");
-            }}
-          >
-            <span>{user.slice(0, 1)}</span>
-            <LogOut size={17} />
-          </button>
-        </div>
-      </header>
+    <Sidebar
+      user={user}
+      section={section}
+      rows={rows}
+      open={open}
+      privacy={privacy}
+    >
       <main className={section ? "workspace archive" : "workspace home"}>
         {section === 0 && (
           <>
@@ -229,17 +208,12 @@ export function Journal({ section = 0 }: { section?: number }) {
           {privacy}
         </small>
         {err && <p role="alert">{err}</p>}
-        {section < 2 && (
+        {section === 1 && (
           <>
             <div className="headline">
-              <h2>{section ? "我的记录" : "最近记录"}</h2>
-              {!section && (
-                <Link href="/records">
-                  查看全部 <ChevronRight size={15} />
-                </Link>
-              )}
+              <h2>我的记录</h2>
             </div>
-            {(section ? rows : rows.slice(0, 4)).map((r) => (
+            {rows.map((r) => (
               <button className="row" key={r.id} onClick={() => open(r.id)}>
                 <time>{r.record_date}</time>
                 <span className="line-clamp-2">{r.content}</span>
@@ -249,7 +223,7 @@ export function Journal({ section = 0 }: { section?: number }) {
             {!rows.length && (
               <p className="py-8">写下的第一条记录，会出现在这里。</p>
             )}
-            {section === 1 && !end && (
+            {!end && (
               <button className="link" onClick={() => refresh(rows.length)}>
                 更早的记录
               </button>
@@ -266,11 +240,11 @@ export function Journal({ section = 0 }: { section?: number }) {
             open={open}
             changed={() => {
               revise((v) => v + 1);
-              if (section < 2) refresh();
+              refresh();
             }}
           />
         )}
       </main>
-    </>
+    </Sidebar>
   );
 }

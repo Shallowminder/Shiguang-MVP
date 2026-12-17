@@ -104,6 +104,7 @@ def run(p):
         page.locator("[name=password]").fill(pw)
 
     def logout():
+        btn("账号菜单").click()
         page.get_by_title("退出登录").click()
         expect(btn("登录")).to_be_visible()
         api("/me", 401)
@@ -224,7 +225,7 @@ def run(p):
         }
         assert all(got[k] == v for k, v in wanted.items())
         for label in [change, "你已修正", "已确认", "已拒绝"]:
-            expect(page.locator("dialog")).to_contain_text(label)
+            expect(page.get_by_role("dialog")).to_contain_text(label)
 
     btn("关闭").click()
     link("我的记录")
@@ -347,7 +348,7 @@ def run(p):
     page.reload()
     openrow()
     expect(page.locator("article")).to_have_text(edited)
-    expect(page.locator("dialog")).not_to_contain_text(change)
+    expect(page.get_by_role("dialog")).not_to_contain_text(change)
     log("PASS T15 edit + conflict + reload")
     assert not errors, errors
     assert chatok
@@ -362,5 +363,3 @@ if __name__ == "__main__":
             run(p)
     finally:
         cleanup()
-
-
