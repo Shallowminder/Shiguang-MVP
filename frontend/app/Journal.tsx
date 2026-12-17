@@ -1,25 +1,24 @@
 "use client";
+import Link from "next/link";
 import { Chat } from "./Chat";
 import { Memory } from "./Memory";
 import { Detail } from "./Detail";
 import { useState, useEffect, FormEvent } from "react";
 import {
-  Sunrise,
+  Orbit,
   LogOut,
   LockKeyhole,
   ArrowRight,
-  Check,
+  ArrowUpRight,
   ChevronRight,
-  Feather,
 } from "lucide-react";
 import { api, today, Entry } from "./api";
-import Hills from "./Hills";
 
 const logo = (
-  <a href="/" className="logo">
-    <Sunrise size={32} strokeWidth={1.7} />
+  <Link href="/" className="logo">
+    <Orbit size={32} strokeWidth={1.7} />
     拾光
-  </a>
+  </Link>
 );
 function Login({ privacy }: { privacy: string }) {
   const [reg, set] = useState(false),
@@ -41,10 +40,7 @@ function Login({ privacy }: { privacy: string }) {
   }
   return (
     <main className="login">
-      <div className="relative h-36">
-        {logo}
-        <Hills />
-      </div>
+      <div className="relative mb-10">{logo}</div>
       <form onSubmit={submit} className="paper space-y-5">
         <h1>{reg ? "创建账号" : "欢迎回来"}</h1>
         <p>你不需要被定义，你只需要慢慢认识自己。</p>
@@ -158,13 +154,13 @@ export function Journal({ section = 0 }: { section?: number }) {
           {logo}
           <nav>
             {["首页", "我的记录", "我的记忆", "记忆对话"].map((name, i) => (
-              <a
+              <Link
                 key={i}
                 className={section === i ? "active" : ""}
                 href={["/", "/records", "/memory", "/chat"][i]}
               >
                 {name}
-              </a>
+              </Link>
             ))}
           </nav>
           <button
@@ -180,21 +176,21 @@ export function Journal({ section = 0 }: { section?: number }) {
           </button>
         </div>
       </header>
-      <main className="workspace">
+      <main className={section ? "workspace archive" : "workspace home"}>
         {section === 0 && (
           <>
             <div className="hero">
-              <Hills />
               <div className="relative">
                 <p className="flex gap-2 items-center">
-                  <Feather size={16} />{" "}
+                  <span className="rule" />
                   {new Date().toLocaleDateString("zh-CN", {
+                    year: "numeric",
                     month: "long",
                     day: "numeric",
                     weekday: "long",
                   })}
                 </p>
-                <h1>今天，想记下什么？</h1>
+                <h1>此刻，想记下什么？</h1>
               </div>
             </div>
             <section className="paper compose">
@@ -222,8 +218,7 @@ export function Journal({ section = 0 }: { section?: number }) {
                   onClick={save}
                   disabled={busy || !date || !value.trim()}
                 >
-                  <Check size={17} />
-                  {busy ? "保存中" : "保存记录"}
+                  {busy ? "保存中" : "保存记录"} <ArrowUpRight size={16} />
                 </button>
               </div>
             </section>
@@ -239,9 +234,9 @@ export function Journal({ section = 0 }: { section?: number }) {
             <div className="headline">
               <h2>{section ? "我的记录" : "最近记录"}</h2>
               {!section && (
-                <a href="/records">
+                <Link href="/records">
                   查看全部 <ChevronRight size={15} />
-                </a>
+                </Link>
               )}
             </div>
             {(section ? rows : rows.slice(0, 4)).map((r) => (
