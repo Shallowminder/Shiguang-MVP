@@ -25,7 +25,7 @@ def run(page):
     button("第一次来？创建账号").click()
     credentials()
     button("注册并开始记录").click()
-    expect(page.get_by_role("heading", name="今天，想记下什么？")).to_be_visible()
+    expect(page.get_by_role("heading", name="此刻，想记下什么？")).to_be_visible()
     page.get_by_label("记录正文").fill(
         "最近我开始对人工智能产生很大兴趣。以前我觉得自己应该沿着会计专业继续发展。"
     )
@@ -39,7 +39,7 @@ def run(page):
     expect(page.get_by_text("跨领域探索")).to_be_visible()
     expect(page.get_by_text("你已修正")).to_be_visible()
     button("关闭").click()
-    expect(page.locator(".row").first).to_be_visible()
+    expect(page.locator(".recent-list button").first).to_be_visible()
     if os.getenv("CAPTURE"):
         page.screenshot(path="/tmp/desktop.png")
     print("PASS register, save, processing, correction", flush=True)
@@ -55,14 +55,18 @@ def run(page):
     print("PASS search, chat, quote, feedback", flush=True)
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-    link("首页").click()
-    expect(page.locator(".row").first).to_be_visible()
+    button("打开侧边栏").click()
+    link("写下记录").click()
+    expect(page.get_by_label("记录正文")).to_be_visible()
+    button("打开侧边栏").click()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     if os.getenv("CAPTURE"):
         page.screenshot(path="/tmp/mobile.png")
+    button("账号菜单").click()
     page.get_by_title("退出登录").click()
     credentials()
     button("登录").click()
+    button("打开侧边栏").click()
     link("我的记录").click()
     page.locator(".row").first.click()
     button("编辑原文").click()
@@ -71,7 +75,7 @@ def run(page):
     expect(page.locator("article")).to_have_text("今天在学算法。")
     page.once("dialog", lambda dialog: dialog.accept())
     button("删除").click()
-    expect(page.get_by_text("写下的第一条记录", exact=False)).to_be_visible()
+    expect(page.locator("main").get_by_text("写下的第一条记录", exact=False)).to_be_visible()
     print("PASS mobile, logout, login, timeline, edit, delete", flush=True)
 
 
