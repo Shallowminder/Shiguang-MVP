@@ -1,0 +1,143 @@
+import { useState } from "react";
+import { ArrowUp, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Source, Hit } from "./Memory";
+import { api } from "./api";
+type Answer = {
+  id: string;
+  message: string;
+  sources: Hit[];
+  interpretation: string;
+  degraded: boolean;
+  provider: string;
+};
+function Rating({ answer }: { answer: Answer }) {
+  const [state, show] = useState("");
+  async function rate(action: string) {
+    try {
+      await api("/feedback", {
+        action,
+        answer_id: answer.id,
+        record_id: answer.sources[0].id,
+      });
+      show("已收到反馈");
+    } catch {
+      show("未能保存反馈");
+    }
+  }
+  return (
+    <div className="flex items-center gap-4 mt-3">
+      {state ? (
+        <small>{state}</small>
+      ) : (
+        <>
+          <button aria-label="有帮助" onClick={() => rate("helpful")}>
+            <ThumbsUp size={15} />
+          </button>
+          <button aria-label="没有帮助" onClick={() => rate("unhelpful")}>
+            <ThumbsDown size={15} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+export function Chat({ open }: { open: (id: string) => void }) {
+  const [history, add] = useState<{ q: string; answer: Answer }[]>([]),
+    [query, write] = useState(""),
+    [busy, wait] = useState(false),
+    [err, error] = useState("");
+  async function ask(q: string) {
+    if (busy || !q.trim()) return;
+    write(q);
+    wait(true);
+    error("");
+    try {
+      const answer = await api<Answer>("/chat", { q });
+      add((old) => [{ q, answer }, ...old]);
+      write("");
+    } catch (e) {
+      error((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <>
+      <div className="headline">
+        <h1>记忆对话</h1>
+        {history.length > 0 && (
+          <button onClick={() => add([])}>清空对话</button>
+        )}
+      </div>
+      <p className="mt-3">每个问题独立检索。对话仅保留在本页，离开后清空。</p>
+      <form
+        className="paper my-5 flex gap-2 items-center"
+        onSubmit={(e) => {
+          e.preventDefault();
+          ask(query);
+        }}
+      >
+        <input
+          maxLength={400}
+          disabled={busy}
+          aria-label="你的问题"
+          value={query}
+          onChange={(e) => write(e.target.value)}
+          placeholder="问问过去的自己…"
+        />
+        <button
+          className="primary shrink-0"
+          aria-label="发送问题"
+          disabled={busy || !query.trim()}
+        >
+          <ArrowUp size={21} />
+        </button>
+      </form>
+      {busy && <p role="status">正在查找原文并核对依据…</p>}
+      {err && <p role="alert">{err}</p>}
+      {!history.length && !busy && (
+        <div className="examples">
+          {[
+            "我最早是什么时候开始对 AI 感兴趣的？",
+            "我对未来的看法发生过什么变化？",
+            "最近有什么让我开心的事？",
+          ].map((q) => (
+            <button key={q} onClick={() => ask(q)}>
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+      <div aria-live="polite">
+        {history.map(({ q, answer: a }) => (
+          <section key={a.id} className="my-8 space-y-4">
+            <div className="ml-auto bg-[#e5ede1] rounded-2xl px-5 py-3 w-fit max-w-[90%]">
+              {q}
+            </div>
+            <div className="text-base">{a.message}</div>
+            {a.degraded && <small>本次仅使用关键词检索。</small>}
+            {a.sources.length > 0 && (
+              <>
+                <h3>记忆依据 · 点击查看记录</h3>
+                {a.sources.map((s) => (
+                  <Source
+                    key={`${s.id}:${s.source_type || "record"}:${s.fact_id || ""}`}
+                    item={s}
+                    open={open}
+                  />
+                ))}
+                {a.interpretation && (
+                  <div className="fact">
+                    <small>AI 解读 · 仅供参考</small>
+                    <div>{a.interpretation}</div>
+                  </div>
+                )}
+                <Rating answer={a} />
+              </>
+            )}
+          </section>
+        ))}
+      </div>
+    </>
+  );
+}

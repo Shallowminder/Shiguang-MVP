@@ -1,0 +1,387 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+:root {
+  --ink: #243e36;
+  --green: #285e4b;
+  --muted: #68786f;
+  --line: #e1e5db;
+  --bg: #f8f8f3;
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    15px/1.8 "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+h1,
+h2,
+.logo {
+  font-family: "Songti SC", SimSun, serif;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+h1 {
+  font-size: 32px;
+}
+h2 {
+  font-size: 23px;
+}
+svg {
+  flex-shrink: 0;
+}
+button,
+a,
+.logo,
+.notice,
+.headline,
+.account span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+a,
+button {
+  transition: 0.18s;
+  color: var(--green);
+}
+button:hover,
+a:hover {
+  color: #a35a30;
+}
+button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.primary,
+.ghost {
+  justify-content: center;
+  padding: 10px 21px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.primary {
+  background: var(--green);
+  color: white;
+}
+.primary:hover:enabled {
+  background: #174835;
+  color: white;
+}
+.ghost {
+  background: #edf1ea;
+}
+input:not([type="date"]),
+textarea,
+select {
+  width: 100%;
+  padding: 11px 14px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: block;
+}
+input[type="date"] {
+  background: none;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+:focus-visible {
+  outline: 2px solid #87a78e;
+  outline-offset: 3px;
+}
+textarea {
+  resize: vertical;
+}
+label {
+  display: block;
+}
+label input {
+  margin-top: 6px;
+}
+p,
+small,
+time {
+  color: var(--muted);
+}
+small {
+  font-size: 13px;
+}
+header {
+  border-bottom: 1px solid var(--line);
+}
+header > div,
+.workspace {
+  width: min(94%, 1080px);
+  margin: auto;
+}
+header > div,
+nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.logo {
+  font-size: 23px;
+}
+.logo svg {
+  color: #c07843;
+}
+nav {
+  gap: 36px;
+}
+nav a {
+  padding: 23px 0;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+.active {
+  color: var(--ink);
+  font-weight: 600;
+  border-color: var(--green);
+}
+.account span {
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #e1ebde;
+}
+.workspace {
+  max-width: 844px;
+  padding: 44px 0 100px;
+}
+.hero {
+  position: relative;
+  padding: 35px 0 24px;
+}
+.hero p {
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+.hills {
+  position: absolute;
+  height: 100%;
+  right: 0;
+  bottom: 0;
+  max-width: 57%;
+  object-fit: contain;
+  object-position: bottom;
+  pointer-events: none;
+}
+.paper {
+  border: 1px solid var(--line);
+  background: #fffefa;
+  box-shadow: 0 6px 24px #35482907;
+  border-radius: 20px;
+  padding: 26px;
+}
+.compose textarea {
+  border: none;
+  background: transparent;
+  padding: 0;
+  outline: none;
+  min-height: 140px;
+  resize: vertical;
+  font-size: 17px;
+  line-height: 2;
+}
+.compose > div {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.notice {
+  display: flex;
+  margin: 15px 0 36px;
+}
+.headline {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.headline a,
+.link {
+  font-size: 14px;
+  justify-content: center;
+}
+.row {
+  width: 100%;
+  text-align: left;
+  gap: 24px;
+  padding: 22px 4px;
+  border-bottom: 1px solid var(--line);
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.row time {
+  flex: none;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.row svg {
+  margin-left: auto;
+  color: #91a197;
+}
+.login {
+  width: min(92%, 456px);
+  margin: 8vh auto;
+}
+.login form {
+  padding: 34px;
+}
+.login small {
+  display: block;
+  margin-top: 16px;
+}
+[role="alert"],
+.danger {
+  color: #a5412a;
+}
+@media (max-width: 680px) {
+  header > div {
+    flex-wrap: wrap;
+    padding-top: 12px;
+  }
+  nav {
+    order: 3;
+    width: 100%;
+    gap: 0;
+  }
+  nav a {
+    padding: 10px 0;
+    font-size: 14px;
+  }
+  .workspace {
+    padding: 18px 0 60px;
+    width: 91%;
+  }
+  .hero {
+    padding: 24px 0 12px;
+  }
+  .hills {
+    max-width: 42%;
+    height: auto;
+  }
+  h1 {
+    font-size: 23px;
+  }
+  h2 {
+    font-size: 20px;
+  }
+  .paper,
+  .login form {
+    padding: 18px;
+  }
+  .compose > div {
+    gap: 6px;
+  }
+  .compose small {
+    font-size: 11px;
+  }
+  .primary,
+  .ghost {
+    padding: 10px 12px;
+  }
+  .row {
+    display: block;
+    padding: 14px 0;
+  }
+  .row svg {
+    display: none;
+  }
+  .notice {
+    align-items: baseline;
+    margin-bottom: 22px;
+  }
+  .login {
+    margin: 2vh auto;
+  }
+}
+dialog {
+  width: min(94%, 670px);
+  padding: 26px;
+  border-radius: 20px;
+  color: var(--ink);
+  background: #fffefa;
+  max-height: 88dvh;
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: #1e302d55;
+  backdrop-filter: blur(3px);
+}
+.fact {
+  border-left: 3px solid #b9c4ae;
+  padding-left: 16px;
+}
+.fact blockquote {
+  color: var(--muted);
+  margin: 4px 0;
+}
+.filters,
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.filters select {
+  width: auto;
+  padding: 6px 10px;
+}
+.source {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.source time {
+  font-size: 14px;
+}
+
+.memory-correction,
+.memory-citation {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-left: 2px solid #b9c4ae;
+  background: #f4f5ef;
+  border-radius: 0 8px 8px 0;
+}
+.memory-correction small,
+.memory-citation small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.memory-original {
+  font-size: 12px;
+  color: var(--muted);
+}
+.examples button {
+  background: #eef1e9;
+  padding: 6px 14px;
+  border-radius: 24px;
+  font-size: 14px;
+}
+@media (max-width: 600px) {
+  .filters select {
+    width: 100%;
+  }
+  .filters {
+    gap: 6px;
+  }
+  .filters input {
+    width: 44%;
+  }
+}
