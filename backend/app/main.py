@@ -9,7 +9,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, R
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 
@@ -71,6 +71,8 @@ def current(request: Request, db: DB):
     )
     if not user:
         raise HTTPException(401, "请先登录")
+    if request.headers.get("x-journal-owner", user.id) != user.id:
+        raise HTTPException(401, "当前账号已变化，请重新打开页面")
     return user
 
 
@@ -124,7 +126,7 @@ def logout(request: Request, db: DB, response: Response):
 
 @app.get("/me")
 def me(user: Me):
-    return {"name": user.name}
+    return {"name": user.name, "id": user.id}
 
 
 @app.get("/mode")
@@ -160,13 +162,26 @@ def save(db, row, tasks):
     return row
 
 
+class NewEntry(Entry):
+    draft_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
 @app.post("/records")
-def create(data: Entry, db: DB, user: Me, tasks: BackgroundTasks):
-    return save(
-        db,
-        Record(user_id=user.id, content=data.content, record_date=data.record_date),
-        tasks,
-    )
+def create(data: NewEntry, db: DB, user: Me, tasks: BackgroundTasks):
+    row = Record(user_id=user.id, content=data.content, record_date=data.record_date)
+    if not data.draft_id:
+        return save(db, row, tasks)
+    # Replaying a lost response must not schedule a second extraction.
+    rid = digest(user.id + ":" + data.draft_id)[:32]
+    row.id = rid
+    try:
+        return save(db, row, tasks)
+    except IntegrityError:
+        db.rollback()
+        existing = owned(db, user, rid)
+        if (existing.content, existing.record_date) != (data.content, data.record_date):
+            raise HTTPException(409, "此草稿已提交且记录有变化，请先核对我的记录")
+        return existing
 
 
 @app.get("/records")
@@ -174,10 +189,132 @@ def timeline(db: DB, user: Me, offset: int = 0):
     return db.scalars(
         select(Record)
         .where(Record.user_id == user.id)
-        .order_by(Record.record_date.desc(), Record.created_at.desc())
+        .order_by(Record.record_date.desc(), Record.created_at.desc(), Record.id.desc())
         .offset(max(0, offset))
         .limit(30)
     ).all()
+
+
+class Browse(BaseModel):
+    q: str = Field(default="", max_length=400)
+    start: date | None = None
+    end: date | None = None
+    offset: int = Field(default=0, ge=0, le=2147483647)
+
+    def scope(self, owner):
+        if "\x00" in self.q or (self.start and self.end and self.start > self.end):
+            raise HTTPException(422, "请检查搜索词或日期范围")
+        terms = [Record.user_id == owner]
+        if self.start:
+            terms.append(Record.record_date >= self.start)
+        if self.end:
+            terms.append(Record.record_date <= self.end)
+        return terms
+
+
+class ArchiveQuery(Browse):
+    day: date | None = None
+    calendar: bool = False
+
+
+@app.post("/archive")
+def archive(data: ArchiveQuery, db: DB, user: Me):
+    terms = data.scope(user.id)
+    if data.q.strip():
+        terms.append(Record.content.icontains(data.q.strip(), autoescape=True))
+    days = {}
+    if data.calendar:
+        if not data.start or not data.end or (data.end - data.start).days > 31:
+            raise HTTPException(422, "日历一次最多查看一个月")
+        days = {
+            day.isoformat(): count
+            for day, count in db.execute(
+                select(Record.record_date, func.count())
+                .where(*terms)
+                .group_by(Record.record_date)
+            )
+        }
+    if data.day:
+        terms.append(Record.record_date == data.day)
+    rows = db.scalars(
+        select(Record)
+        .where(*terms)
+        .order_by(Record.record_date.desc(), Record.created_at.desc(), Record.id.desc())
+        .offset(data.offset)
+        .limit(31)
+    ).all()
+    return dict(items=rows[:30], more=len(rows) > 30, days=days)
+
+
+class MemoryQuery(Browse):
+    status: Literal["pending", "confirmed", "corrected", "rejected"] = "pending"
+    kind: str = Field(default="", max_length=24, pattern=r"^[a-z_]*$")
+    compare: bool = False
+
+
+@app.post("/memories")
+def memories(data: MemoryQuery, db: DB, user: Me):
+    corrected = (
+        select(Feedback.id)
+        .where(
+            Feedback.user_id == user.id,
+            Feedback.record_id == Fact.record_id,
+            Feedback.target == Fact.id,
+            Feedback.action == "corrected",
+        )
+        .exists()
+    )
+    terms = data.scope(user.id)
+    terms.extend(
+        [
+            Fact.user_id == user.id,
+            Fact.confirmation_status
+            == ("confirmed" if data.status == "corrected" else data.status),
+        ]
+    )
+    if data.status == "corrected":
+        terms.append(corrected)
+    if data.kind:
+        terms.append(Fact.fact_type == data.kind)
+    if data.q.strip():
+        terms.append(
+            or_(
+                Fact.fact_content.icontains(data.q.strip(), autoescape=True),
+                Fact.source_quote.icontains(data.q.strip(), autoescape=True),
+            )
+        )
+    stmt = (
+        select(
+            Fact.id,
+            Fact.record_id,
+            Record.record_date,
+            Fact.fact_type,
+            Fact.confirmation_status,
+            Fact.fact_content,
+            Fact.source_quote,
+            Fact.provider,
+            corrected.label("user_corrected"),
+        )
+        .join(Record, Record.id == Fact.record_id)
+        .where(*terms)
+    )
+    order = [Record.record_date, Record.created_at, Fact.created_at, Fact.id]
+    newest = stmt.order_by(*(col.desc() for col in order))
+    if data.compare:
+        if data.status not in ("confirmed", "corrected") or not (
+            data.kind or data.q.strip()
+        ):
+            raise HTTPException(422, "请先选择已确认记忆的类别或关键词")
+        first = db.execute(stmt.order_by(*order).limit(1)).mappings().first()
+        last = db.execute(newest.limit(1)).mappings().first()
+        items = (
+            [first, last]
+            if first and last and first.record_date < last.record_date
+            else []
+        )
+        return dict(items=items, more=False)
+    rows = db.execute(newest.offset(data.offset).limit(21)).mappings().all()
+    return dict(items=rows[:20], more=len(rows) > 20)
 
 
 @app.get("/records/{rid}")
@@ -253,6 +390,8 @@ def retry(rid: str, db: DB, user: Me, tasks: BackgroundTasks):
 class Review(BaseModel):
     status: Literal["confirmed", "rejected", "pending"]
     content: str | None = Field(default=None, max_length=300, pattern=r"\S")
+    expected_status: str | None = None
+    expected_content: str | None = None
 
 
 @app.patch("/records/{rid}/facts/{fid}")
@@ -265,6 +404,13 @@ def review(rid: str, fid: str, data: Review, db: DB, user: Me):
     )
     if not f:
         raise HTTPException(404, "找不到这条信息")
+    if (
+        data.expected_status is not None
+        and f.confirmation_status != data.expected_status
+        or data.expected_content is not None
+        and f.fact_content != data.expected_content
+    ):
+        raise HTTPException(409, "记忆已在其他页面更新，请核对后重新操作")
     if data.content and "\x00" in data.content:
         raise HTTPException(422, "输入包含无效字符")
     if data.content is not None:

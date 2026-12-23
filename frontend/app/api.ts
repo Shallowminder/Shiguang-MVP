@@ -7,28 +7,54 @@ export type Entry = {
   indexed_model: string | null;
   created_at: string;
 };
-export const today = () => {
+export function today(offset = 0) {
   const d = new Date();
+  d.setDate(d.getDate() + offset);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 10);
-};
+}
+
+let owner = "";
+export function bindAccount(id: string) {
+  owner = id;
+}
 export async function api<T = any>(
   path: string,
   data?: unknown,
   method = data === undefined ? "GET" : "POST",
+  signal?: AbortSignal,
 ): Promise<T> {
-  const r = await fetch("/api" + path, {
-    method,
-    cache: "no-store",
-    headers: { "Content-Type": "application/json", "X-Journal": "1" },
-    body: JSON.stringify(data),
-  });
-  const v = await r.json().catch(() => null);
+  let r: Response;
+  try {
+    r = await fetch("/api" + path, {
+      method,
+      cache: "no-store",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Journal": "1",
+        ...(owner ? { "X-Journal-Owner": owner } : {}),
+      },
+      body: JSON.stringify(data),
+    });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw Error("网络连接中断，请检查网络后重试。");
+  }
+  const v = await r.json().catch(() => undefined);
   if (!r.ok) {
-    if (r.status === 401 && path !== "/me" && path !== "/login")
-      location.replace("/");
-    throw Error(v?.detail || "无法连接本地服务，请检查后端");
+    if (r.status === 401 && path === "/me") return null as T;
+    if (r.status === 401 && path !== "/login") location.replace("/");
+    throw Error(v?.detail || "暂时无法连接拾光，请稍后重试。");
+  }
+  if (v === undefined) throw Error("未收到完整响应，请重试。");
+  if (["/login", "/register", "/logout"].includes(path)) {
+    try {
+      localStorage.setItem("shiguang.authChanged", String(Date.now()));
+    } catch {
+      // Account-bound API requests still protect tabs without shared storage.
+    }
   }
   return v;
 }

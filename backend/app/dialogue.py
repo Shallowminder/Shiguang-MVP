@@ -152,7 +152,18 @@ def respond(db, owner, query):
         )
     if hits["earliest"]:
         message = f"本次检索中，最早的相关记录日期为 {refs[0]['record_date']}。仅凭记录无法确定实际开始的日期。"
-        refs = refs[:1]
+        # An unrelated correction in the same record can sort before "record"
+        # by UUID. Rank evidence within the earliest record by its actual text.
+        first = [r for r in refs if r["id"] == refs[0]["id"]]
+
+        def relevance(ref):
+            words = (ref["quote"] + " " + ref.get("source_quote", "")).lower()
+            return (
+                any(word in words for word in query_terms),
+                ref["source_type"] == "record",
+            )
+
+        refs = [max(first, key=relevance)]
     elif config.ai_provider == "mock":
         message = "本地演示模式仅展示匹配到的原文或已确认记忆，不生成进一步解读。"
     else:

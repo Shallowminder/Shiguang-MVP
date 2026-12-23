@@ -4,15 +4,11 @@ import { Sidebar } from "./Sidebar";
 import { Chat } from "./Chat";
 import { Memory } from "./Memory";
 import { Detail } from "./Detail";
-import { useState, useEffect, FormEvent } from "react";
-import {
-  Orbit,
-  LockKeyhole,
-  ArrowRight,
-  ArrowUpRight,
-  ChevronRight,
-} from "lucide-react";
-import { api, today, Entry } from "./api";
+import { useState, useEffect, useRef, FormEvent } from "react";
+import { Orbit, LockKeyhole, ArrowRight } from "lucide-react";
+import { Composer } from "./Composer";
+import { Archive } from "./Archive";
+import { api, bindAccount, Entry } from "./api";
 
 const logo = (
   <Link href="/" className="logo">
@@ -91,13 +87,18 @@ export function Journal({ section = 0 }: { section?: number }) {
   const [user, setUser] = useState<string | null>(null),
     [provider, mode] = useState(""),
     [err, error] = useState("");
-  const [rows, list] = useState<Entry[]>([]),
-    [end, finish] = useState(false);
-  const [value, write] = useState(""),
-    [date, day] = useState(today),
-    [busy, wait] = useState(false);
-  const [selected, open] = useState("");
+  const [rows, list] = useState<Entry[]>([]);
+  const [owner, identify] = useState("");
+  const [selected, select] = useState<{
+    id: string;
+    focus?: string;
+    editFocus?: boolean;
+  }>();
+  function open(id: string, focus?: string, editFocus = false) {
+    select({ id, focus, editFocus });
+  }
   const [revision, revise] = useState(0);
+  const request = useRef(0);
   const privacy =
     provider === "mock"
       ? "本地演示 · Mock 规则提取和回答，记录不会发送给 DeepSeek。"
@@ -105,47 +106,71 @@ export function Journal({ section = 0 }: { section?: number }) {
   function fail(e: Error) {
     error(e.message);
   }
-  async function refresh(offset = 0) {
+  async function refresh() {
+    const seq = ++request.current;
     try {
-      const data = await api<Entry[]>("/records?offset=" + offset);
-      list((old) => (offset ? [...old, ...data] : data));
-      finish(data.length < 30);
+      const data = await api<Entry[]>("/records?offset=0");
+      if (seq !== request.current) return;
+      list(data);
+      if (provider) error("");
     } catch (e) {
-      fail(e as Error);
+      if (seq === request.current) fail(e as Error);
     }
   }
   useEffect(() => {
+    let active = true;
+    function accountChange(event: StorageEvent) {
+      if (event.key === "shiguang.authChanged") location.replace("/");
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) location.reload();
+    }
+    window.addEventListener("storage", accountChange);
+    window.addEventListener("pageshow", restore);
     api("/mode")
-      .then((v) => mode(v.provider))
+      .then((v) => {
+        if (active) mode(v.provider);
+      })
       .catch(fail);
     api("/me")
       .then((v) => {
+        if (!active) return;
+        if (!v) {
+          bindAccount("");
+          setUser("");
+          return;
+        }
+        if (!v.id) {
+          error("请重新启动拾光后端以启用账号草稿。");
+          return;
+        }
+        bindAccount(v.id);
+        identify(v.id);
         setUser(v.name);
         refresh();
       })
-      .catch(() => setUser(""));
-  }, [section]);
-  async function save() {
-    if (!value.trim() || busy || !date) return;
-    wait(true);
-    error("");
-    try {
-      const r = await api<Entry>("/records", {
-        content: value,
-        record_date: date,
+      .catch((e) => {
+        if (active) fail(e);
       });
-      write("");
-      day(today());
-      refresh();
-      open(r.id);
-    } catch (e) {
-      fail(e as Error);
-    } finally {
-      wait(false);
-    }
-  }
+    return () => {
+      active = false;
+      request.current++;
+      window.removeEventListener("storage", accountChange);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, [section]);
   if (!provider || user === null)
-    return <main className="p-20 text-center">{err || "正在打开拾光…"}</main>;
+    return (
+      <main className="p-20 text-center">
+        {err ? (
+          <p role="alert">
+            {err} <button onClick={() => location.reload()}>重新打开</button>
+          </p>
+        ) : (
+          "正在打开拾光…"
+        )}
+      </main>
+    );
   if (!user) return <Login privacy={privacy} />;
   return (
     <Sidebar
@@ -157,86 +182,34 @@ export function Journal({ section = 0 }: { section?: number }) {
     >
       <main className={section ? "workspace archive" : "workspace home"}>
         {section === 0 && (
-          <>
-            <div className="hero">
-              <div className="relative">
-                <p className="flex gap-2 items-center">
-                  <span className="rule" />
-                  {new Date().toLocaleDateString("zh-CN", {
-                    year: "numeric",
-                    month: "long",
-                    day: "numeric",
-                    weekday: "long",
-                  })}
-                </p>
-                <h1>此刻，想记下什么？</h1>
-              </div>
-            </div>
-            <section className="paper compose">
-              <textarea
-                disabled={busy}
-                maxLength={12000}
-                value={value}
-                onChange={(e) => write(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") save();
-                }}
-                placeholder="一件小事，一个念头，或是此刻的心情…"
-                aria-label="记录正文"
-              />
-              <div className="flex items-center gap-4">
-                <input
-                  aria-label="记录日期"
-                  type="date"
-                  value={date}
-                  onChange={(e) => day(e.target.value)}
-                />
-                <small className="ml-auto">{value.length} 字</small>
-                <button
-                  className="primary"
-                  onClick={save}
-                  disabled={busy || !date || !value.trim()}
-                >
-                  {busy ? "保存中" : "保存记录"} <ArrowUpRight size={16} />
-                </button>
-              </div>
-            </section>
-          </>
+          <Composer
+            key={owner}
+            owner={owner}
+            saved={(id) => {
+              refresh();
+              open(id);
+            }}
+          />
         )}
-        <small className="notice">
-          <LockKeyhole size={14} />
-          {privacy}
-        </small>
-        {err && <p role="alert">{err}</p>}
-        {section === 1 && (
-          <>
-            <div className="headline">
-              <h2>我的记录</h2>
-            </div>
-            {rows.map((r) => (
-              <button className="row" key={r.id} onClick={() => open(r.id)}>
-                <time>{r.record_date}</time>
-                <span className="line-clamp-2">{r.content}</span>
-                <ChevronRight size={17} />
-              </button>
-            ))}
-            {!rows.length && (
-              <p className="py-8">写下的第一条记录，会出现在这里。</p>
-            )}
-            {!end && (
-              <button className="link" onClick={() => refresh(rows.length)}>
-                更早的记录
-              </button>
-            )}
-          </>
-        )}
+        {section === 1 && <Archive open={open} revision={revision} />}
+        {section === 2 && <Memory open={open} revision={revision} />}
         {section === 3 && <Chat key={revision} open={open} />}
-        {section === 2 && <Memory key={revision} open={open} />}
+        {section !== 1 && (
+          <small className="notice">
+            <LockKeyhole size={14} />
+            {privacy}
+          </small>
+        )}
+        {err && (
+          <p role="alert">
+            {err} <button onClick={() => refresh()}>重试</button>
+          </p>
+        )}
         {selected && (
           <Detail
-            key={selected}
-            id={selected}
-            close={() => open("")}
+            key={selected.id}
+            {...selected}
+            close={() => select(undefined)}
             open={open}
             changed={() => {
               revise((v) => v + 1);

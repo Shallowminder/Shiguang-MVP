@@ -9,10 +9,14 @@ type Answer = {
   interpretation: string;
   degraded: boolean;
   provider: string;
+  failed?: boolean;
 };
 function Rating({ answer }: { answer: Answer }) {
   const [state, show] = useState("");
+  const [sending, wait] = useState(false);
   async function rate(action: string) {
+    if (sending) return;
+    wait(true);
     try {
       await api("/feedback", {
         action,
@@ -22,18 +26,29 @@ function Rating({ answer }: { answer: Answer }) {
       show("已收到反馈");
     } catch {
       show("未能保存反馈");
+    } finally {
+      wait(false);
     }
   }
   return (
     <div className="flex items-center gap-4 mt-3">
-      {state ? (
+      {state === "已收到反馈" ? (
         <small>{state}</small>
       ) : (
         <>
-          <button aria-label="有帮助" onClick={() => rate("helpful")}>
+          {state && <small role="alert">{state}</small>}
+          <button
+            disabled={sending}
+            aria-label="有帮助"
+            onClick={() => rate("helpful")}
+          >
             <ThumbsUp size={15} />
           </button>
-          <button aria-label="没有帮助" onClick={() => rate("unhelpful")}>
+          <button
+            disabled={sending}
+            aria-label="没有帮助"
+            onClick={() => rate("unhelpful")}
+          >
             <ThumbsDown size={15} />
           </button>
         </>
@@ -41,7 +56,7 @@ function Rating({ answer }: { answer: Answer }) {
     </div>
   );
 }
-export function Chat({ open }: { open: (id: string) => void }) {
+export function Chat({ open }: { open: (id: string, fid?: string) => void }) {
   const [history, add] = useState<{ q: string; answer: Answer }[]>([]),
     [query, write] = useState(""),
     [busy, wait] = useState(false),
@@ -53,6 +68,10 @@ export function Chat({ open }: { open: (id: string) => void }) {
     error("");
     try {
       const answer = await api<Answer>("/chat", { q });
+      if (answer.failed) {
+        error(answer.message);
+        return;
+      }
       add((old) => [{ q, answer }, ...old]);
       write("");
     } catch (e) {
@@ -63,15 +82,17 @@ export function Chat({ open }: { open: (id: string) => void }) {
   }
   return (
     <>
-      <div className="headline">
+      <div className="page-title">
         <h1>记忆对话</h1>
         {history.length > 0 && (
-          <button onClick={() => add([])}>清空对话</button>
+          <button disabled={busy} onClick={() => add([])}>
+            清空对话
+          </button>
         )}
       </div>
-      <p className="mt-3">每个问题独立检索。对话仅保留在本页，离开后清空。</p>
+      <p>每次提问都会独立查找依据。离开本页或修改记录后，对话会清空。</p>
       <form
-        className="paper my-5 flex gap-2 items-center"
+        className="question-box"
         onSubmit={(e) => {
           e.preventDefault();
           ask(query);
@@ -83,7 +104,7 @@ export function Chat({ open }: { open: (id: string) => void }) {
           aria-label="你的问题"
           value={query}
           onChange={(e) => write(e.target.value)}
-          placeholder="问问过去的自己…"
+          placeholder="想从哪一段经历聊起？"
         />
         <button
           className="primary shrink-0"
@@ -94,9 +115,17 @@ export function Chat({ open }: { open: (id: string) => void }) {
         </button>
       </form>
       {busy && <p role="status">正在查找原文并核对依据…</p>}
-      {err && <p role="alert">{err}</p>}
+      {err && (
+        <p role="alert">
+          {err}{" "}
+          <button disabled={busy || !query.trim()} onClick={() => ask(query)}>
+            重试
+          </button>
+        </p>
+      )}
       {!history.length && !busy && (
-        <div className="examples">
+        <div className="examples prompts">
+          <small>试着问问过去的自己</small>
           {[
             "我最早是什么时候开始对 AI 感兴趣的？",
             "我对未来的看法发生过什么变化？",
@@ -111,27 +140,35 @@ export function Chat({ open }: { open: (id: string) => void }) {
       <div aria-live="polite">
         {history.map(({ q, answer: a }) => (
           <section key={a.id} className="my-8 space-y-4">
-            <div className="ml-auto bg-indigo-400/20 rounded-2xl px-5 py-3 w-fit max-w-[90%]">
-              {q}
-            </div>
-            <div className="text-base">{a.message}</div>
+            <div className="asked">{q}</div>
+            <div className="text-base whitespace-pre-wrap">{a.message}</div>
             {a.degraded && <small>本次仅使用关键词检索。</small>}
+            {!a.sources.length && (
+              <div className="quiet">
+                试着用记录里的具体人、事或词语再问一次。{" "}
+                <button onClick={() => write(q)}>修改问题</button>
+              </div>
+            )}
             {a.sources.length > 0 && (
               <>
-                <h3>记忆依据 · 点击查看记录</h3>
-                {a.sources.map((s) => (
-                  <Source
-                    key={`${s.id}:${s.source_type || "record"}:${s.fact_id || ""}`}
-                    item={s}
-                    open={open}
-                  />
-                ))}
                 {a.interpretation && (
                   <div className="fact">
                     <small>AI 解读 · 仅供参考</small>
-                    <div>{a.interpretation}</div>
+                    <div className="whitespace-pre-wrap">
+                      {a.interpretation}
+                    </div>
                   </div>
                 )}
+                <details className="evidence" open>
+                  <summary>查看依据 · {a.sources.length} 条引用</summary>
+                  {a.sources.map((s) => (
+                    <Source
+                      key={`${s.id}:${s.source_type || "record"}:${s.fact_id || ""}`}
+                      item={s}
+                      open={open}
+                    />
+                  ))}
+                </details>
                 <Rating answer={a} />
               </>
             )}

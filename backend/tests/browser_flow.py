@@ -44,6 +44,7 @@ def run(page):
         page.screenshot(path="/tmp/desktop.png")
     print("PASS register, save, processing, correction", flush=True)
     link("我的记忆").click()
+    page.get_by_role("button", name="检索", exact=True).click()
     page.get_by_label("搜索内容").fill("人工智能")
     button("搜索").click()
     expect(page.locator(".source").first).to_contain_text("2026-11-16")

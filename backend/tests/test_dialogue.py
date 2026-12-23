@@ -18,6 +18,20 @@ def test_first_mention(client):
     )
 
 
+def test_earliest_citation_not_displaced_by_unrelated_correction(client):
+    rid = add(client, "最近我开始对人工智能感兴趣。以前我以为自己会学会计。")
+    url = "/records/" + rid
+    fact = next(f for f in client.get(url).json()["facts"] if f["source_quote"] == "会计")
+    assert client.patch(
+        url + "/facts/" + fact["id"],
+        json={"status": "confirmed", "content": "跨领域探索"},
+    ).is_success
+    answer = client.post("/chat", json={"q": "我最早是什么时候开始对 AI 感兴趣的？"}).json()
+    assert "人工智能" in answer["sources"][0]["quote"]
+    answer = client.post("/chat", json={"q": "最早提到过跨领域探索"}).json()
+    assert answer["sources"][0]["quote"] == "跨领域探索"
+
+
 def test_unknown(client):
     add(client)
     a = client.post("/chat", json={"q": "我什么时候搬去巴黎的？"}).json()

@@ -34,6 +34,7 @@ def test():
             c.set_offline(False)
         assert c.request.get(live.base + "/api/records").json() == []
         page.get_by_role("link", name="我的记忆").click()
+        page.get_by_role("button", name="检索", exact=True).click()
         page.get_by_label("搜索模式").select_option("keyword")
         page.get_by_label("搜索内容").fill("断网测试")
         with page.expect_response(live.base + "/api/search") as res:

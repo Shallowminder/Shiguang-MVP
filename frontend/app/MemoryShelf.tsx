@@ -1,0 +1,222 @@
+import { useState } from "react";
+import { ChevronRight, SlidersHorizontal } from "lucide-react";
+import { api } from "./api";
+import { DateRange, FilterText, useBrowse } from "./Browse";
+
+export const labels: Record<string, string> = {
+  event: "事件",
+  person: "人物",
+  emotion: "情绪",
+  activity: "活动",
+  topic: "主题",
+  goal: "目标",
+  time: "时间",
+  location: "地点",
+  preference: "偏好",
+};
+export type Fact = {
+  id: string;
+  provider: string;
+  fact_type: string;
+  fact_content: string;
+  source_quote: string;
+  confirmation_status: string;
+  user_corrected?: boolean;
+};
+type Item = Fact & { record_id: string; record_date: string };
+export function reviewFact(
+  rid: string,
+  f: Fact,
+  status: string,
+  content?: string,
+) {
+  return api(
+    "/records/" + rid + "/facts/" + f.id,
+    {
+      status,
+      content,
+      expected_status: f.confirmation_status,
+      expected_content: f.fact_content,
+    },
+    "PATCH",
+  );
+}
+
+const states = {
+  pending: "待确认",
+  confirmed: "已确认",
+  corrected: "我修正的",
+  rejected: "已拒绝",
+};
+type Props = {
+  open: (id: string, fid?: string, edit?: boolean) => void;
+  revision: number;
+  compare: boolean;
+};
+
+export function MemoryShelf({ open, revision, compare }: Props) {
+  const [state, select] = useState<keyof typeof states>("pending");
+  const [q, search] = useState(""),
+    [kind, choose] = useState(compare ? "goal" : "");
+  const [start, from] = useState(""),
+    [end, to] = useState(""),
+    [filters, toggle] = useState(false);
+  const [busy, wait] = useState(false),
+    [err, error] = useState(""),
+    [refresh, update] = useState(0);
+  const { items, status, pager } = useBrowse<Item>(
+    "/memories",
+    {
+      q: q.trim(),
+      kind,
+      status: compare ? "confirmed" : state,
+      compare,
+      start: start || null,
+      end: end || null,
+    },
+    revision + refresh,
+    20,
+  );
+  async function review(f: Item, next: string) {
+    wait(true);
+    error("");
+    try {
+      await reviewFact(f.record_id, f, next);
+      update((n) => n + 1);
+    } catch (e) {
+      error((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <section className="shelf">
+      {!compare ? (
+        <div className="state-tabs">
+          {(Object.keys(states) as (keyof typeof states)[]).map((k) => (
+            <button
+              key={k}
+              aria-pressed={state === k}
+              onClick={() => {
+                select(k);
+                error("");
+              }}
+            >
+              {states[k]}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p>
+          选择一个方向，比较范围内最早与最近两个日期的已确认记忆。记录只呈现当时的想法。
+        </p>
+      )}
+      <div className="browse-bar">
+        <FilterText
+          value={q}
+          set={search}
+          label={compare ? "缩小到同一件事，如读书" : "查找记忆或原文依据"}
+        />
+        <select
+          aria-label="记忆类别"
+          value={kind}
+          onChange={(e) => choose(e.target.value)}
+        >
+          {!compare && <option value="">全部类别</option>}
+          {Object.entries(labels).map(([key, v]) => (
+            <option key={key} value={key}>
+              {v}
+            </option>
+          ))}
+        </select>
+        <button aria-expanded={filters} onClick={() => toggle(!filters)}>
+          <SlidersHorizontal size={15} />
+          日期{start || end ? " · 已筛选" : ""}
+        </button>
+      </div>
+      {filters && <DateRange {...{ start, end, from, to }} />}
+      {err && (
+        <p role="alert">
+          {err}{" "}
+          <button
+            onClick={() => {
+              error("");
+              update((n) => n + 1);
+            }}
+          >
+            重新读取
+          </button>
+        </p>
+      )}
+      {status ||
+        (!items.length && (
+          <p className="quiet">
+            {compare
+              ? "至少需要两个不同日期的已确认记忆。可以换个类别，或放宽日期范围。"
+              : q || kind || start || end
+                ? "没有匹配的记忆，试试其他条件。"
+                : "暂无" + states[state] + "记忆。"}
+          </p>
+        ))}
+      <div className={compare ? "pair" : ""}>
+        {items.map((f, i) => (
+          <section key={f.id} className="memory-item">
+            <small>
+              {compare ? (i ? "最近 · " : "最早 · ") : ""}
+              {f.record_date}　{labels[f.fact_type] || "记忆"} ·{" "}
+              {f.user_corrected
+                ? "你曾修正"
+                : f.provider === "mock"
+                  ? "Mock 规则"
+                  : "DeepSeek"}
+            </small>
+            <h3>{f.fact_content}</h3>
+            <blockquote>「{f.source_quote}」</blockquote>
+            <div className="item-actions">
+              <button onClick={() => open(f.record_id, f.id)}>
+                查看原文
+                <ChevronRight size={14} />
+              </button>
+              {!compare && (
+                <>
+                  {f.confirmation_status !== "confirmed" && (
+                    <button
+                      disabled={busy}
+                      onClick={() => review(f, "confirmed")}
+                    >
+                      确认
+                    </button>
+                  )}
+                  <button onClick={() => open(f.record_id, f.id, true)}>
+                    修改
+                  </button>
+                  {f.confirmation_status !== "rejected" ? (
+                    <button
+                      disabled={busy}
+                      onClick={() => review(f, "rejected")}
+                    >
+                      拒绝
+                    </button>
+                  ) : (
+                    <button
+                      disabled={busy}
+                      onClick={() => review(f, "pending")}
+                    >
+                      恢复待确认
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
+        ))}
+      </div>
+      {compare && items.length === 2 && (
+        <p className="reflection">
+          重读这两段经历，哪些想法仍然重要？哪些地方，你现在会有不同的选择？
+        </p>
+      )}
+      {pager}
+    </section>
+  );
+}

@@ -1,7 +1,7 @@
 from sqlalchemy import delete, select
 
 from . import ai, vectors
-from .db import Embedding, Fact, Record, Session, config
+from .db import Embedding, Fact, Feedback, Record, Session, config
 
 
 def process(owner, rid, version):
@@ -25,8 +25,19 @@ def process(owner, rid, version):
         row.processing_status = "pending"
         if facts is not None:
             scope = (Fact.user_id == owner, Fact.record_id == rid)
+            # A user can return a reviewed memory to pending. Keep that
+            # decision and any edits when refreshing the original extraction.
+            restored = select(Feedback.target).where(
+                Feedback.user_id == owner,
+                Feedback.record_id == rid,
+                Feedback.action == "pending",
+            )
             db.execute(
-                delete(Fact).where(*scope, Fact.confirmation_status == "pending")
+                delete(Fact).where(
+                    *scope,
+                    Fact.confirmation_status == "pending",
+                    Fact.id.not_in(restored),
+                )
             )
             reviewed = {
                 (f.fact_type, f.source_quote)

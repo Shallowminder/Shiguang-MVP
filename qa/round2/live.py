@@ -271,6 +271,7 @@ def run(p):
     log("PASS T9 SQL")
     btn("关闭").click()
     link("我的记忆")
+    page.get_by_role("button", name="检索", exact=True).click()
     for mode, q in [
         ("keyword", "很失望"),
         ("semantic", "升学方面有什么好消息？"),

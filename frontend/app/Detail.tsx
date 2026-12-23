@@ -2,35 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { X, ChevronRight } from "lucide-react";
 import { api, Entry } from "./api";
 
-const labels: Record<string, string> = {
-  event: "事件",
-  person: "人物",
-  emotion: "情绪",
-  activity: "活动",
-  topic: "主题",
-  goal: "目标",
-  time: "时间",
-  location: "地点",
-  preference: "偏好",
+import { labels, reviewFact, type Fact } from "./MemoryShelf";
+type DetailData = {
+  record: Entry;
+  facts: (Fact & { confidence: number })[];
+  related?: Entry[];
 };
-type Fact = {
-  id: string;
-  provider: string;
-  fact_type: string;
-  fact_content: string;
-  source_quote: string;
-  confidence: number;
-  confirmation_status: string;
-  user_corrected?: boolean;
-};
-type DetailData = { record: Entry; facts: Fact[]; related?: Entry[] };
 export function Detail({
   id,
+  focus,
+  editFocus,
   close,
   changed,
   open,
 }: {
   id: string;
+  focus?: string;
+  editFocus?: boolean;
   close: () => void;
   changed: () => void;
   open: (id: string) => void;
@@ -43,20 +31,53 @@ export function Detail({
   const [editingFactId, setEditingFactId] = useState<string | null>(null);
   const [factDraft, setFactDraft] = useState("");
   const path = "/records/" + id;
+  const request = useRef(0);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focus || !data || focused.current) return;
+    focused.current = true;
+    const f = data.facts.find((x) => x.id === focus);
+    if (!f) {
+      error("这条记忆已经发生变化，请返回列表刷新。");
+      return;
+    }
+    if (editFocus) beginFactEdit(f);
+    requestAnimationFrame(() =>
+      document
+        .getElementById("fact-" + focus)
+        ?.scrollIntoView({ block: "center" }),
+    );
+  }, [data, focus, editFocus]);
+  function leave() {
+    if (busy) return;
+    if ((edit || editingFactId) && !confirm("放弃尚未保存的修改？")) return;
+    close();
+  }
   async function load() {
-    set(await api(path));
+    const seq = ++request.current;
+    const result = await api<DetailData>(path);
+    if (seq === request.current) {
+      set(result);
+      error("");
+    }
   }
   useEffect(() => {
     modal.current?.showModal();
     load().catch((e) => error(e.message));
   }, [id]);
   useEffect(() => {
-    if (data?.record.processing_status === "pending") {
+    if (
+      !busy &&
+      !edit &&
+      !editingFactId &&
+      data?.record.processing_status === "pending"
+    ) {
       const i = setTimeout(() => load().catch((e) => error(e.message)), 1600);
       return () => clearTimeout(i);
     }
-  }, [data]);
+  }, [data, busy, edit, editingFactId]);
   async function run(fn: () => Promise<unknown>, remove = false) {
+    request.current++;
     wait(true);
     error("");
     try {
@@ -73,7 +94,7 @@ export function Detail({
     }
   }
   function review(f: Fact, status: string) {
-    run(() => api(path + "/facts/" + f.id, { status }, "PATCH"));
+    run(() => reviewFact(id, f, status));
   }
   function beginFactEdit(f: Fact) {
     setEditingFactId(f.id);
@@ -90,20 +111,35 @@ export function Detail({
       error("单条记忆最多 300 个字符。");
       return;
     }
-    run(() =>
-      api(path + "/facts/" + f.id, { status: "confirmed", content }, "PATCH"),
-    );
+    run(() => reviewFact(id, f, "confirmed", content));
   }
   const r = data?.record;
   return (
-    <dialog ref={modal} onCancel={close}>
+    <dialog
+      ref={modal}
+      className="entry-detail"
+      onCancel={(e) => {
+        e.preventDefault();
+        leave();
+      }}
+    >
       <div className="headline">
         <h2>{r?.record_date || "打开记录"}</h2>
-        <button aria-label="关闭" onClick={close}>
+        <button aria-label="关闭" disabled={busy} onClick={leave}>
           <X />
         </button>
       </div>
-      {err && <p role="alert">{err}</p>}
+      {!data && !err && <p role="status">正在打开原文…</p>}
+      {err && (
+        <p role="alert">
+          {err}{" "}
+          {!edit && !editingFactId && (
+            <button onClick={() => load().catch((e) => error(e.message))}>
+              重新读取
+            </button>
+          )}
+        </p>
+      )}
       {r && (
         <fieldset disabled={busy} className="space-y-4 pt-4">
           {edit ? (
@@ -124,6 +160,12 @@ export function Detail({
               <p>保存后将清除旧提取和修正，重新处理原文。</p>
               <button
                 className="primary"
+                disabled={
+                  !edit.record_date ||
+                  !edit.content.trim() ||
+                  (edit.content === r.content &&
+                    edit.record_date === r.record_date)
+                }
                 onClick={() => run(() => api(path, edit, "PUT"))}
               >
                 保存修改
@@ -137,10 +179,13 @@ export function Detail({
               <article className="whitespace-pre-wrap text-base">
                 {r.content}
               </article>
-              <div className="flex gap-4 text-sm">
-                <button onClick={() => draft(r)}>编辑原文</button>
+              <div className="flex flex-wrap gap-4 text-sm">
+                <button disabled={!!editingFactId} onClick={() => draft(r)}>
+                  编辑原文
+                </button>
                 <button
                   className="danger"
+                  disabled={!!editingFactId}
                   onClick={() =>
                     confirm("永久删除原文、提取信息和向量？") &&
                     run(() => api(path, undefined, "DELETE"), true)
@@ -156,6 +201,7 @@ export function Detail({
                 <h2>记忆线索</h2>
                 <button
                   className="link"
+                  disabled={!!editingFactId}
                   onClick={() => run(() => api(path + "/retry", {}))}
                 >
                   重新处理
@@ -174,7 +220,14 @@ export function Detail({
                 }
               </p>
               {data?.facts.map((f) => (
-                <div key={f.id} className="fact space-y-2">
+                <div
+                  key={f.id}
+                  id={"fact-" + f.id}
+                  data-state={f.confirmation_status}
+                  className={
+                    "fact space-y-2" + (focus === f.id ? " selected-fact" : "")
+                  }
+                >
                   <small>
                     {labels[f.fact_type] || "记忆"} ·{" "}
                     {f.provider === "mock"
@@ -200,8 +253,10 @@ export function Detail({
                         value={factDraft}
                         onChange={(e) => setFactDraft(e.target.value)}
                       />
-                      <small>修改只更新你的记忆理解，原始记录和原文依据保持不变。</small>
-                      <div className="flex gap-4 text-sm">
+                      <small>
+                        修改只更新你的记忆理解，原始记录和原文依据保持不变。
+                      </small>
+                      <div className="flex flex-wrap gap-4 text-sm">
                         <button
                           className="primary"
                           onClick={() => saveFactEdit(f)}
@@ -220,7 +275,10 @@ export function Detail({
                     <>
                       <div>{f.fact_content}</div>
                       <blockquote>原文依据：「{f.source_quote}」</blockquote>
-                      <div className="flex gap-5 text-sm">
+                      <fieldset
+                        disabled={!!edit || !!editingFactId}
+                        className="flex gap-5 text-sm"
+                      >
                         {f.confirmation_status !== "confirmed" && (
                           <button onClick={() => review(f, "confirmed")}>
                             确认
@@ -232,7 +290,7 @@ export function Detail({
                             拒绝
                           </button>
                         )}
-                      </div>
+                      </fieldset>
                     </>
                   )}
                 </div>
@@ -240,10 +298,12 @@ export function Detail({
               {data?.related?.length ? (
                 <>
                   <h2>相同主题</h2>
+                  <small>根据未拒绝的同名主题关联，可能包含待确认线索。</small>
                   {data.related.map((item) => (
                     <button
                       key={item.id}
                       className="row"
+                      disabled={!!edit || !!editingFactId}
                       onClick={() => open(item.id)}
                     >
                       <time>{item.record_date}</time>

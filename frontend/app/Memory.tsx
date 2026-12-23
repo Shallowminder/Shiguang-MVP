@@ -1,3 +1,4 @@
+import { MemoryShelf, labels as factLabels } from "./MemoryShelf";
 import { useState } from "react";
 import { ChevronRight, Search } from "lucide-react";
 import { api } from "./api";
@@ -21,39 +22,38 @@ export type Hit = {
   user_corrected?: boolean;
   source_quote?: string;
 };
-const factLabels: Record<string, string> = {
-  event: "事件",
-  person: "人物",
-  emotion: "情绪",
-  activity: "活动",
-  topic: "主题",
-  goal: "目标",
-  time: "时间",
-  location: "地点",
-  preference: "偏好",
-};
 export function Source({
   item,
   open,
 }: {
   item: Hit;
-  open: (id: string) => void;
+  open: (id: string, fid?: string) => void;
 }) {
   return (
-    <button className="source" onClick={() => open(item.id)}>
+    <button
+      className="source"
+      onClick={() => open(item.id, item.fact_id || item.matched_facts?.[0]?.id)}
+    >
       <span className="flex items-center justify-between">
-        <time>{item.record_date}</time>
+        <time>
+          {item.record_date} ·{" "}
+          {item.source_type === "fact" ? "已确认记忆" : "原始记录"}
+        </time>
         <ChevronRight size={16} />
       </span>
       {item.source_type === "fact" ? (
         <span className="memory-citation">
           <small>
             {item.user_corrected ? "你修正后的理解" : "你已确认的理解"}
-            {item.fact_type ? " · " + (factLabels[item.fact_type] || "记忆") : ""}
+            {item.fact_type
+              ? " · " + (factLabels[item.fact_type] || "记忆")
+              : ""}
           </small>
           <span className="whitespace-pre-wrap">{item.quote}</span>
           {item.source_quote && (
-            <small className="memory-original">原文依据：「{item.source_quote}」</small>
+            <small className="memory-original">
+              原文依据：「{item.source_quote}」
+            </small>
           )}
         </span>
       ) : (
@@ -61,9 +61,13 @@ export function Source({
           <span className="whitespace-pre-wrap">{item.quote}</span>
           {item.matched_facts?.map((fact) => (
             <span className="memory-correction" key={fact.id}>
-              <small>{fact.user_corrected ? "你修正后的理解" : "你已确认的理解"}</small>
+              <small>
+                {fact.user_corrected ? "你修正后的理解" : "你已确认的理解"}
+              </small>
               <span>{fact.fact_content}</span>
-              <small className="memory-original">原文依据：「{fact.source_quote}」</small>
+              <small className="memory-original">
+                原文依据：「{fact.source_quote}」
+              </small>
             </span>
           ))}
         </>
@@ -71,17 +75,62 @@ export function Source({
     </button>
   );
 }
-export function Memory({ open }: { open: (id: string) => void }) {
+export function Memory({
+  open,
+  revision,
+}: {
+  open: (id: string, fid?: string, edit?: boolean) => void;
+  revision: number;
+}) {
+  const [tab, change] = useState(0);
+  return (
+    <>
+      <div className="page-title">
+        <h1>我的记忆</h1>
+        <div className="segments">
+          {["整理", "检索", "回望"].map((name, i) => (
+            <button
+              key={name}
+              aria-pressed={tab === i}
+              onClick={() => change(i)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      {tab === 1 ? (
+        <SearchMemory open={open} revision={revision} />
+      ) : (
+        <MemoryShelf
+          key={tab}
+          open={open}
+          revision={revision}
+          compare={tab === 2}
+        />
+      )}
+    </>
+  );
+}
+function SearchMemory({
+  open,
+  revision,
+}: {
+  open: (id: string, fid?: string) => void;
+  revision: number;
+}) {
   const [query, set] = useState(""),
     [mode, choose] = useState("hybrid"),
     [start, from] = useState(""),
     [end, to] = useState("");
   const [hits, list] = useState<Hit[]>(),
+    [searchedAt, stamp] = useState(revision),
     [note, info] = useState(""),
     [busy, wait] = useState(false);
   async function search(q: string) {
-    if (!q.trim()) return;
+    if (busy || !q.trim()) return;
     set(q);
+    stamp(revision);
     wait(true);
     info("");
     list(undefined);
@@ -102,7 +151,7 @@ export function Memory({ open }: { open: (id: string) => void }) {
   }
   return (
     <>
-      <h1>我的记忆</h1>
+      <p>从原文和已确认的理解中寻找线索。</p>
       <form
         className="paper my-6 space-y-4"
         onSubmit={(e) => {
@@ -110,49 +159,64 @@ export function Memory({ open }: { open: (id: string) => void }) {
           search(query);
         }}
       >
-        <div className="flex gap-2">
-          <input
-            aria-label="搜索内容"
-            maxLength={400}
-            placeholder="试试描述一段往事…"
-            value={query}
-            onChange={(e) => set(e.target.value)}
-          />
-          <button disabled={busy || !query.trim()} className="primary shrink-0">
-            <Search size={17} />
-            搜索
-          </button>
-        </div>
-        <div className="filters">
-          <select
-            aria-label="搜索模式"
-            value={mode}
-            onChange={(e) => choose(e.target.value)}
-          >
-            <option value="hybrid">混合检索</option>
-            <option value="keyword">关键词</option>
-            <option value="semantic">语义检索</option>
-          </select>
-          <input
-            type="date"
-            aria-label="开始日期"
-            value={start}
-            max={end}
-            onChange={(e) => from(e.target.value)}
-          />{" "}
-          至{" "}
-          <input
-            type="date"
-            aria-label="结束日期"
-            value={end}
-            min={start}
-            onChange={(e) => to(e.target.value)}
-          />
-        </div>
+        <fieldset disabled={busy}>
+          <div className="flex gap-2 mb-4">
+            <input
+              aria-label="搜索内容"
+              maxLength={400}
+              placeholder="试试描述一段往事…"
+              value={query}
+              onChange={(e) => set(e.target.value)}
+            />
+            <button
+              disabled={busy || !query.trim()}
+              className="primary shrink-0"
+            >
+              <Search size={17} />
+              搜索
+            </button>
+          </div>
+          <div className="filters">
+            <select
+              aria-label="搜索模式"
+              value={mode}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="hybrid">混合检索</option>
+              <option value="keyword">关键词</option>
+              <option value="semantic">语义检索</option>
+            </select>
+            <input
+              type="date"
+              aria-label="开始日期"
+              value={start}
+              max={end}
+              onChange={(e) => from(e.target.value)}
+            />{" "}
+            至{" "}
+            <input
+              type="date"
+              aria-label="结束日期"
+              value={end}
+              min={start}
+              onChange={(e) => to(e.target.value)}
+            />
+          </div>
+        </fieldset>
       </form>
       {busy && <p>正在检索你的记录…</p>}
-      {note && <p>{note}</p>}
-      {hits ? (
+      {note && searchedAt === revision && <p>{note}</p>}
+      {searchedAt !== revision ? (
+        <p role="status">
+          记录或记忆已更新。
+          <button
+            onClick={() => search(query)}
+            disabled={busy || !query.trim()}
+          >
+            重新搜索
+          </button>
+        </p>
+      ) : hits ? (
         <>
           <h2>{hits.length ? "相关记录" : "没有找到相关记录"}</h2>
           {hits.map((item) => (
