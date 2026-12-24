@@ -121,8 +121,16 @@ def provider() -> Provider:
     return Mock() if config.ai_provider == "mock" else DeepSeek()
 
 
+# Stored on each fact; the frontend labels this exact value as local rules.
+LOCAL_PROVIDER = "mock"
+
+
 def extract(content, day):
-    result = provider().generate(
+    """Extract facts with local rules only, whatever AI_PROVIDER is set to.
+
+    Runs automatically on save, edit and retry, so it must never reach a paid API.
+    """
+    result = Mock().generate(
         prompts.EXTRACT, {"content": content, "record_date": day}, Extraction
     )
     valid = [

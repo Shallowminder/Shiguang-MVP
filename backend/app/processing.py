@@ -48,7 +48,7 @@ def process(owner, rid, version):
                 if key not in reviewed:
                     db.add(
                         Fact(
-                            provider=config.ai_provider,
+                            provider=ai.LOCAL_PROVIDER,
                             user_id=owner,
                             record_id=rid,
                             **f.model_dump(),

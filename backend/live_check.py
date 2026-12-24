@@ -38,7 +38,7 @@ if __name__ == "__main__":
                 f["source_quote"] in content for f in result["facts"]
             ):
                 sys.exit("FAIL: extraction")
-            print("PASS: live extraction and source validation")
+            print("PASS: local extraction and source validation")
             a = (
                 client.post("/chat", json={"q": "我最早是什么时候开始对 AI 感兴趣的？"})
                 .raise_for_status()

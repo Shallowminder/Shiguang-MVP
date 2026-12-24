@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, CloudOff } from "lucide-react";
 import { api, today, type Entry } from "./api";
+import { StarHint } from "./StarHint";
 
 type Draft = {
   draft_id: string;
@@ -23,9 +24,15 @@ function fresh(content = "", record_date = today()): Draft {
 export function Composer({
   owner,
   saved,
+  rows,
+  open,
+  explore,
 }: {
   owner: string;
   saved: (id: string) => void;
+  rows: Entry[];
+  open: (id: string) => void;
+  explore: (ids: string[]) => void;
 }) {
   const prefix = "shiguang.draft." + owner + ".";
   const [draft, set] = useState(() => fresh());
@@ -272,6 +279,12 @@ export function Composer({
         </footer>
         {error && <p role="alert">{error}</p>}
       </section>
+      <StarHint
+        content={draft.content}
+        rows={rows}
+        open={open}
+        explore={explore}
+      />
     </>
   );
 }

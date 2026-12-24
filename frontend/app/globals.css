@@ -366,19 +366,19 @@ body:before,
 body:before {
   background:
     linear-gradient(#02080b30, #03090b 95%),
-    url(/shore.png) 70% top/cover no-repeat;
+    url(/dawn.png) 70% top/cover no-repeat;
 }
 body:has(.home):before {
   position: absolute;
   height: max(720px, 100svh);
   background:
     linear-gradient(transparent 69%, var(--bg)),
-    url(/shore.png) 65% center/cover no-repeat;
+    url(/dawn.png) 65% center/cover no-repeat;
 }
 body:has(.login):before {
   background:
     linear-gradient(90deg, #03090bcc, transparent),
-    url(/shore.png) 65% center/cover no-repeat;
+    url(/dawn.png) 65% center/cover no-repeat;
 }
 .dust {
   inset: -24px;
@@ -573,7 +573,7 @@ dialog[open] {
         #03090b33 45%,
         var(--bg) 79%
       ),
-      url(/shore.png) 88% 48px / auto 100% no-repeat;
+      url(/dawn.png) 88% 48px / auto 100% no-repeat;
     height: clamp(465px, 77vw, 730px);
   }
   .hero {
@@ -635,7 +635,7 @@ dialog[open] {
     background-position: 65% center;
     background-image:
       linear-gradient(90deg, #03090b33 35%, #03090b55 54%, transparent 70%),
-      linear-gradient(transparent 69%, var(--bg)), url(/shore.png);
+      linear-gradient(transparent 69%, var(--bg)), url(/dawn.png);
   }
 }
 @media (max-width: 800px), (max-aspect-ratio: 1/1) {
@@ -970,7 +970,7 @@ dialog[open] {
 }
 body:has(.archive)::before {
   background-image:
-    linear-gradient(180deg, #03101291, #03090bf5 85%), url(/shore.png);
+    linear-gradient(180deg, #03101291, #03090bf5 85%), url(/dawn.png);
 }
 .archive .notice {
   margin: 32px 0 0;
@@ -1516,5 +1516,235 @@ body:has(.archive)::before {
   }
   .compose-actions .primary {
     margin-left: auto;
+  }
+}
+
+/* 深空地平线：四页与登录共用的视觉精修 */
+:root {
+  --ink: #edf1f7;
+  --green: #cdd8e8;
+  --muted: #97a4b8;
+  --line: #b8cbe826;
+  --bg: #02050c;
+  --sans:
+    "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC",
+    system-ui, sans-serif;
+}
+.journal-shell {
+  --gold: #ead9bd;
+  --glass: #070d18b8;
+  --edge: #b8cbe81f;
+}
+body,
+h1,
+h2,
+.logo,
+.hero p,
+.reflection {
+  font-family: var(--sans);
+}
+h1,
+h2,
+.logo,
+.reflection {
+  font-weight: 300;
+}
+h1,
+h2 {
+  letter-spacing: 0.06em;
+}
+
+/* The horizon sits low in the image, so anchor it to the viewport bottom. */
+body:before,
+body:has(.home):before,
+body:has(.login):before,
+body:has(.archive):before {
+  position: fixed;
+  inset: 0;
+  height: 100%;
+  background: url(/dawn.png) 72% bottom / cover no-repeat;
+}
+body:has(.archive):before {
+  background:
+    linear-gradient(#02050cb8, #02050c94),
+    url(/dawn.png) 72% bottom / cover no-repeat;
+}
+.dust {
+  opacity: 0.45;
+}
+
+/* 星弧标志：一颗星升起于地平线 */
+.logo {
+  gap: 12px;
+  font-size: 22px;
+  letter-spacing: 0.24em;
+}
+.rail-top .logo {
+  font-size: 19px;
+}
+.logo svg {
+  display: none;
+}
+.logo::before {
+  content: "";
+  flex: none;
+  width: 32px;
+  height: 32px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke-linecap='round'%3E%3Cpath d='M3 23C9 15.5 20 12.5 29 14.5' stroke='%23dce7f7' stroke-width='1.4'/%3E%3Cpath d='M8 26.5C13 21 21 18.5 27.5 19.5' stroke='%23dce7f7' stroke-opacity='.38' stroke-width='1.1'/%3E%3Cpath d='M20 2.5c.4 3.4 1.2 4.2 4.6 4.6-3.4.4-4.2 1.2-4.6 4.6-.4-3.4-1.2-4.2-4.6-4.6 3.4-.4 4.2-1.2 4.6-4.6Z' fill='%23ead9bd'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+/* 书写 */
+.journal-content .hero {
+  padding: clamp(88px, 17svh, 184px) 0 30px;
+}
+.hero p {
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+}
+.hero h1 {
+  font-size: clamp(30px, 3vw, 48px);
+}
+.compose textarea {
+  color: var(--ink);
+  caret-color: #ead9bd;
+  letter-spacing: 0.03em;
+}
+.compose textarea::placeholder {
+  color: #8492a8;
+}
+.home .compose:focus-within {
+  background: none;
+}
+.compose > div {
+  border-color: var(--line);
+}
+.compose:focus-within > div {
+  border-color: #ead9bd8c;
+}
+.notice {
+  color: var(--muted);
+}
+.primary,
+.primary:hover:enabled {
+  background: #e8edf5;
+  color: #0a111e;
+}
+.primary:hover:enabled {
+  transform: none;
+  background: #fff;
+  box-shadow: none;
+}
+.ghost,
+.examples button,
+.prompts button {
+  background: #b8cbe80d;
+}
+
+/* 登录 */
+.login form {
+  background: none;
+  padding: 0;
+}
+.login input {
+  padding: 10px 2px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #b8cbe847;
+  border-radius: 0;
+}
+
+/* 侧边栏与弹层：保留结构，仅统一色温 */
+#journal-sidebar {
+  background: #050a14d9;
+  border-color: var(--edge);
+}
+#journal-sidebar nav a:first-child {
+  border-color: var(--edge);
+  background: none;
+}
+#journal-sidebar nav a[aria-current] {
+  color: var(--gold);
+  background: #b8cbe812;
+}
+#journal-sidebar nav a[aria-current]::after {
+  background: var(--gold);
+  box-shadow: none;
+}
+.portrait {
+  background: #111b2b;
+  border-color: var(--line);
+  color: var(--gold);
+}
+.account-options,
+dialog,
+.entry-detail,
+.entry-detail .headline:first-child {
+  background: #080e1a;
+}
+dialog input:not([type="date"]),
+dialog textarea,
+.archive .paper input:not([type="date"]),
+.archive .paper select {
+  background: #050a14;
+}
+
+/* 记录、记忆、对话：以细线代替卡片 */
+.archive .paper,
+.archive .memory-item,
+.archive .source {
+  background: none;
+  backdrop-filter: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.archive .paper {
+  padding: 0;
+}
+.archive .memory-item,
+.archive .source {
+  margin-top: 0;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.archive .source:hover {
+  border-color: #ead9bd66;
+}
+.memory-item h3 {
+  font-weight: 400;
+}
+.memory-citation,
+.memory-correction,
+.archive .fact,
+.entry-detail .fact {
+  background: #b8cbe80a;
+}
+.asked {
+  background: #141f31;
+}
+.timeline time::before {
+  box-shadow: none;
+}
+@media (max-width: 800px), (max-aspect-ratio: 1/1) {
+  body:before,
+  body:has(.home):before,
+  body:has(.login):before,
+  body:has(.archive):before {
+    background-position: 75% bottom;
+  }
+  /* Clears the fixed drawer button at the top left. */
+  .journal-content .hero {
+    padding: clamp(84px, 12svh, 120px) 0 18px;
+  }
+  .hero p {
+    font-size: 12px;
+  }
+  .hero h1 {
+    font-size: clamp(25px, 6.6vw, 38px);
+  }
+  .login {
+    padding: 12svh 0 50px;
   }
 }

@@ -50,11 +50,11 @@ git pull --ff-only origin main
 | 配置 | 实际行为 |
 | --- | --- |
 | AI_PROVIDER=mock | 默认。后端按少量中文规则匹配原文，只展示匹配片段，不生成语言模型解读。无需密钥。 |
-| AI_PROVIDER=deepseek | 保存、编辑、重新处理会把该条完整原文和记录日期送到 DeepSeek。对话发送本次问题及至多 6 段候选原文、序号和日期，每段最多 400 字。无需发送用户名、密码或全库。可能产生费用。 |
+| AI_PROVIDER=deepseek | 保存、编辑、重新处理仍只用本地规则和本地向量，不调用 DeepSeek。仅在用户主动提问时，对话发送本次问题及至多 6 段候选原文、序号和日期，每段最多 400 字。无需发送用户名、密码或全库。可能产生费用。 |
 | EMBEDDING_MODEL=BAAI/bge-m3 | 与上面两个模式独立。用 Sentence Transformers 在本地 CPU 计算 1024 维向量。首次加载从 Hugging Face 下载公开模型。搜索词、原文向量不发送给 DeepSeek。 |
 | EMBEDDING_MODEL=off | 明确关闭向量，仅供轻量试用。关键词可用，语义搜索会提示不可用。恢复 BGE 后在记录详情重新处理。 |
 
-只有后端读取根目录的 .env。模型提供商的切换对该实例中所有账号生效，开启云端模式前请确保使用人知情同意。普通搜索只用本地服务。云端模式会发送选中的历史片段，即使这些记录最初在 Mock 模式下创建。切换模式不会自动补发全部原文。详情会显示每项提取的来源。
+只有后端读取根目录的 .env。模型提供商的切换对该实例中所有账号生效，开启云端模式前请确保使用人知情同意。普通搜索只用本地服务。云端模式会发送选中的历史片段，即使这些记录最初在 Mock 模式下创建。切换模式不会自动发送原文。详情会显示每项提取的来源。
 
 ## 手工安装和启动
 
@@ -74,7 +74,7 @@ py -3.12 -m venv .venv
 
 ### 配置 DeepSeek
 
-需要真实提取和解读时，在根目录 .env 设置下列变量。密钥通过 [DeepSeek 开放平台](https://platform.deepseek.com/) 创建，只在自己的电脑填入。保持 POSTGRES_PASSWORD 和已有数据卷一致。不要放入 frontend、NEXT_PUBLIC 变量、聊天、截图或提交记录。修改后重启后端。
+需要在记忆对话中使用真实模型解读时，在根目录 .env 设置下列变量。密钥通过 [DeepSeek 开放平台](https://platform.deepseek.com/) 创建，只在自己的电脑填入。保持 POSTGRES_PASSWORD 和已有数据卷一致。不要放入 frontend、NEXT_PUBLIC 变量、聊天、截图或提交记录。修改后重启后端。
 
 ~~~dotenv
 AI_PROVIDER=deepseek

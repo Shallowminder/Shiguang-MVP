@@ -36,7 +36,7 @@ def test_user_review(client):
     )
 
 
-def test_sdk_transport(client, monkeypatch):
+def test_only_manual_chat_reaches_deepseek(client, monkeypatch):
     requests = []
 
     def handle(req):
@@ -44,15 +44,7 @@ def test_sdk_transport(client, monkeypatch):
         body = json.loads(req.content)
         assert str(req.url) == "https://api.deepseek.com/chat/completions"
         assert body["response_format"]["type"] == "json_object"
-        if len(requests) == 1:
-            return http.Response(401, json={"error": {"message": "invalid"}})
-        fact = dict(
-            fact_type="topic",
-            fact_content="技术",
-            source_quote="人工智能",
-            confidence=0.96,
-        )
-        result = json.dumps({"facts": [fact, dict(fact, source_quote="不存在的文字")]})
+        result = json.dumps({"citations": [{"index": 0, "quote": "人工智能"}]})
         return http.Response(
             200,
             json={
@@ -72,18 +64,49 @@ def test_sdk_transport(client, monkeypatch):
 
     monkeypatch.setattr(config, "deepseek_api_key", SecretStr("test-only"))
     monkeypatch.setattr(config, "ai_provider", "deepseek")
+    real = ai.DeepSeek
     with http.Client(transport=http.MockTransport(handle)) as transport:
-        monkeypatch.setattr(ai, "provider", lambda: ai.DeepSeek(transport))
+        # Keep the real provider() selection; only the network is replaced.
+        monkeypatch.setattr(ai, "DeepSeek", lambda: real(transport))
         url = "/records/" + add(client)
-        row = client.get(url).json()["record"]
-        assert row["processing_status"] == "failed" and row["content"] == text
-        client.post(url + "/retry")
-        data = client.get(url).json()
-        assert len(requests) == 2 and data["record"]["processing_status"] == "ready"
-        assert data["facts"][0]["provider"] == "deepseek"
-        assert (
-            len(data["facts"]) == 1 and data["facts"][0]["source_quote"] == "人工智能"
+
+        def check_local():
+            # process() swallows extraction errors, so count requests as well.
+            data = client.get(url).json()
+            assert requests == []
+            assert data["record"]["processing_status"] == "ready"
+            assert data["facts"]
+            assert {f["provider"] for f in data["facts"]} == {"mock"}
+            return data
+
+        version = check_local()["record"]["version"]
+        edited = text + "周末去打网球。"
+        response = client.put(
+            url,
+            json=dict(content=edited, record_date="2026-11-17", version=version),
         )
+        assert response.status_code == 200
+        assert "网球" in {f["source_quote"] for f in check_local()["facts"]}
+        assert client.post(url + "/retry").status_code == 200
+        check_local()
+
+        answer = client.post("/chat", json={"q": "人工智能"}).json()
+        assert len(requests) == 1 and answer["provider"] == "deepseek"
+        assert answer["sources"][0]["quote"] == "人工智能"
+
+
+def test_failed_extraction_keeps_text_and_can_retry(client, monkeypatch):
+    def fail(*args):
+        raise ValueError("synthetic failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ai.Mock, "generate", fail)
+        url = "/records/" + add(client)
+    row = client.get(url).json()["record"]
+    assert row["processing_status"] == "failed" and row["content"] == text
+    client.post(url + "/retry")
+    data = client.get(url).json()
+    assert data["record"]["processing_status"] == "ready" and data["facts"]
 
 
 def test_correction_is_persisted_and_searchable(client):

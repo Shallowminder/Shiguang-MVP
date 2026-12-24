@@ -9,6 +9,8 @@ import { Orbit, LockKeyhole, ArrowRight } from "lucide-react";
 import { Composer } from "./Composer";
 import { Archive } from "./Archive";
 import { api, bindAccount, Entry } from "./api";
+import { Explore, type Seed } from "./Explore";
+import { purgeRecord } from "./exploreStore";
 
 const logo = (
   <Link href="/" className="logo">
@@ -97,12 +99,22 @@ export function Journal({ section = 0 }: { section?: number }) {
   function open(id: string, focus?: string, editFocus = false) {
     select({ id, focus, editFocus });
   }
+  const [seed, explore] = useState<Seed>();
+  const [deleted, forget] = useState<string[]>([]);
+  const [purgeError, warnPurge] = useState("");
+  function removed(id: string) {
+    forget((old) => [...old, id]);
+    list((old) => old.filter((r) => r.id !== id));
+    const problem = purgeRecord(owner, id);
+    if (problem)
+      warnPurge("记录已删除，但未能清理此浏览器中的探索摘录。" + problem);
+  }
   const [revision, revise] = useState(0);
   const request = useRef(0);
   const privacy =
     provider === "mock"
       ? "本地演示 · Mock 规则提取和回答，记录不会发送给 DeepSeek。"
-      : "保存或重试时，原文和日期将发送至 DeepSeek。提问时将发送问题和检索到的片段。";
+      : "保存、编辑和重试由拾光服务端处理，不发送给 DeepSeek。主动提问时，问题与检索片段可能发送给 DeepSeek。";
   function fail(e: Error) {
     error(e.message);
   }
@@ -185,6 +197,9 @@ export function Journal({ section = 0 }: { section?: number }) {
           <Composer
             key={owner}
             owner={owner}
+            rows={rows}
+            open={open}
+            explore={(ids) => explore({ tab: 0, ids })}
             saved={(id) => {
               refresh();
               open(id);
@@ -205,12 +220,29 @@ export function Journal({ section = 0 }: { section?: number }) {
             {err} <button onClick={() => refresh()}>重试</button>
           </p>
         )}
+        {purgeError && <p role="alert">{purgeError}</p>}
+        {seed && (
+          <Explore
+            key={"explore-" + owner}
+            owner={owner}
+            rows={rows}
+            seed={seed}
+            deleted={deleted}
+            open={open}
+            close={() => explore(undefined)}
+          />
+        )}
         {selected && (
           <Detail
             key={selected.id}
             {...selected}
             close={() => select(undefined)}
             open={open}
+            removed={removed}
+            extract={(entry) => {
+              select(undefined);
+              explore({ tab: 1, entry });
+            }}
             changed={() => {
               revise((v) => v + 1);
               refresh();

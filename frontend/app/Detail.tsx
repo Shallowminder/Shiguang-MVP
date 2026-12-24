@@ -15,6 +15,8 @@ export function Detail({
   close,
   changed,
   open,
+  removed,
+  extract,
 }: {
   id: string;
   focus?: string;
@@ -22,6 +24,8 @@ export function Detail({
   close: () => void;
   changed: () => void;
   open: (id: string) => void;
+  removed: (id: string) => void;
+  extract: (entry: Entry) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null),
     [data, set] = useState<DetailData>(),
@@ -84,6 +88,7 @@ export function Detail({
       await fn();
       draft(null);
       setEditingFactId(null);
+      if (remove) removed(id);
       changed();
       if (remove) close();
       else await load();
@@ -183,11 +188,16 @@ export function Detail({
                 <button disabled={!!editingFactId} onClick={() => draft(r)}>
                   编辑原文
                 </button>
+                <button disabled={!!editingFactId} onClick={() => extract(r)}>
+                  摘为点子
+                </button>
                 <button
                   className="danger"
                   disabled={!!editingFactId}
                   onClick={() =>
-                    confirm("永久删除原文、提取信息和向量？") &&
+                    confirm(
+                      "永久删除原文、提取信息和向量？此浏览器中引用它的摘录和关联也会清除，点子和纠正里的文字会保留。",
+                    ) &&
                     run(() => api(path, undefined, "DELETE"), true)
                   }
                 >
