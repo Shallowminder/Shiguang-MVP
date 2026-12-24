@@ -365,7 +365,7 @@ class Selection(BaseModel):
 
 
 def common(items, corpus):
-    """Facts the selected entries share. No sentences are generated."""
+    """Facts the selected entries share, and the entries that share none. No sentences are generated."""
     terms, names, tags, memories = {}, {}, {}, {}
     for i, a in enumerate(items):
         for b in items[i + 1 :]:
@@ -387,7 +387,10 @@ def common(items, corpus):
         ][:12]
 
     terms = {names[t]: nodes for t, nodes in terms.items()}
-    return dict(terms=rank(terms), tags=rank(tags), memories=rank(memories))
+    found = dict(terms=rank(terms), tags=rank(tags), memories=rank(memories))
+    # Computed before rank() trims each list, so a large selection is never mislabelled.
+    linked = {n for group in (terms, tags, memories) for v in group.values() if len(v) > 1 for n in v}
+    return found, [x.node for x in items if x.node not in linked]
 
 
 def questions(items, asked=""):
@@ -405,12 +408,13 @@ def materials(data: Selection, db: DB, user: Me):
     items = load(db, user.id)
     chosen = data.pick(items)
     shown = chosen[:40]
-    found = common(shown, Corpus(items, {}))
+    found, isolated = common(shown, Corpus(items, {}))
     empty = len(shown) < 2 or not any(found.values())
     return dict(
         items=[summary(x) | {"content": x.text} for x in shown],
         more=len(chosen) > 40,
         common=found,
+        isolated=isolated if len(shown) > 1 else [],
         span=dict(first=shown[0].day, last=shown[-1].day) if shown else None,
         questions=questions(shown, data.question),
         message=NONE_FOUND if empty else "",
@@ -520,10 +524,16 @@ def plan(db, owner, data):
         query = Query(q=data.question, timezone=data.timezone)
         hits, items, _, _, sources = prepare(db, owner, query)
         sent = chat_data(query, sources)
-        shown = [
-            dict(node=f"r:{x['id']}", kind="record", date=x["record_date"], text=x["quote"])
-            for x in items
-        ]
+        # List everything chat_data sends: each snippet and the confirmed memories attached to it.
+        shown = []
+        for x, s in zip(items, sources):
+            shown.append(
+                dict(node=f"r:{x['id']}", kind="record", date=x["record_date"], text=x["quote"])
+            )
+            shown += [
+                dict(node=f"m:{f['id']}", kind="memory", date=x["record_date"], text=f["fact_content"])
+                for f in s["facts"]
+            ]
         return dict(
             prompt=prompts.ANSWER,
             data=sent,
@@ -636,7 +646,7 @@ def run(data: AIRequest, db: DB, user: Me):
         reused=reused,
         theme=output.theme if useful else "",
         quotes=quotes,
-        evidence=common(sent_items, Corpus(items, {})),
+        evidence=common(sent_items, Corpus(items, {}))[0],
         inferences=inferences,
         questions=asks,
         dropped=dropped,

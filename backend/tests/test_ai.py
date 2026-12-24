@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 
@@ -208,3 +209,19 @@ def test_results_are_per_account(client, other, monkeypatch):
     x, y = add(other, CODEX_A, "2026-12-20"), add(other, CODEX_B, "2026-12-22")
     r = other.post("/ai/run", json=ask([f"r:{x}", f"r:{y}"])).json()
     assert not r["reused"] and len(fake.calls) == 2
+
+
+def test_chat_preview_lists_the_confirmed_memories_it_sends(client, monkeypatch):
+    fake = install(monkeypatch)
+    rid = add(client)
+    fact = client.get("/records/" + rid).json()["facts"][0]
+    client.patch(f"/records/{rid}/facts/{fact['id']}", json={"status": "confirmed", "content": "我在学人工智能"})
+    p = client.post("/ai/preview", json=dict(task="chat", question="人工智能")).json()
+    assert {"node": f"m:{fact['id']}", "kind": "memory", "text": "我在学人工智能"}.items() <= next(
+        m for m in p["materials"] if m["kind"] == "memory"
+    ).items()
+    client.post("/ai/run", json=dict(task="chat", question="人工智能", key=p["key"]))
+    body = json.loads(fake.calls[0].content)
+    sent = json.loads(body["messages"][1]["content"])["sources"]
+    listed = {m["text"] for m in p["materials"]}
+    assert all(s["quote"] in listed and all(f["fact_content"] in listed for f in s["facts"]) for s in sent)
