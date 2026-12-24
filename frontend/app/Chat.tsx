@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { ArrowUp, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Source, Hit } from "./Memory";
 import { api } from "./api";
@@ -61,6 +61,12 @@ export function Chat({ open }: { open: (id: string, fid?: string) => void }) {
     [query, write] = useState(""),
     [busy, wait] = useState(false),
     [err, error] = useState("");
+  const thread = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const latest = thread.current?.lastElementChild;
+    if (latest && thread.current)
+      thread.current.scrollTop = (latest as HTMLElement).offsetTop;
+  }, [history]);
   async function ask(q: string) {
     if (busy || !q.trim()) return;
     write(q);
@@ -72,7 +78,7 @@ export function Chat({ open }: { open: (id: string, fid?: string) => void }) {
         error(answer.message);
         return;
       }
-      add((old) => [{ q, answer }, ...old]);
+      add((old) => [...old, { q, answer }]);
       write("");
     } catch (e) {
       error((e as Error).message);
@@ -91,56 +97,29 @@ export function Chat({ open }: { open: (id: string, fid?: string) => void }) {
         )}
       </div>
       <p>每次提问都会独立查找依据。离开本页或修改记录后，对话会清空。</p>
-      <form
-        className="question-box"
-        onSubmit={(e) => {
-          e.preventDefault();
-          ask(query);
-        }}
-      >
-        <input
-          maxLength={400}
-          disabled={busy}
-          aria-label="你的问题"
-          value={query}
-          onChange={(e) => write(e.target.value)}
-          placeholder="想从哪一段经历聊起？"
-        />
-        <button
-          className="primary shrink-0"
-          aria-label="发送问题"
-          disabled={busy || !query.trim()}
-        >
-          <ArrowUp size={21} />
-        </button>
-      </form>
-      {busy && <p role="status">正在查找原文并核对依据…</p>}
-      {err && (
-        <p role="alert">
-          {err}{" "}
-          <button disabled={busy || !query.trim()} onClick={() => ask(query)}>
-            重试
-          </button>
-        </p>
-      )}
-      {!history.length && !busy && (
-        <div className="examples prompts">
-          <small>试着问问过去的自己</small>
-          {[
-            "我最早是什么时候开始对 AI 感兴趣的？",
-            "我对未来的看法发生过什么变化？",
-            "最近有什么让我开心的事？",
-          ].map((q) => (
-            <button key={q} onClick={() => ask(q)}>
-              {q}
-            </button>
-          ))}
-        </div>
-      )}
-      <div aria-live="polite">
+      <div className="thread" ref={thread} aria-live="polite">
+        {!history.length && !busy && (
+          <div className="examples prompts">
+            <small>试着问问过去的自己</small>
+            {[
+              "我最早是什么时候开始对 AI 感兴趣的？",
+              "我对未来的看法发生过什么变化？",
+              "最近有什么让我开心的事？",
+            ].map((q) => (
+              <button key={q} onClick={() => ask(q)}>
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
+
         {history.map(({ q, answer: a }) => (
           <section key={a.id} className="my-8 space-y-4">
-            <div className="asked">{q}</div>
+            <div className="asked">
+              <small>我</small>
+              {q}
+            </div>
+            <small className="answer-by">拾光</small>
             <div className="text-base whitespace-pre-wrap">{a.message}</div>
             {a.degraded && <small>本次仅使用关键词检索。</small>}
             {!a.sources.length && (
@@ -174,6 +153,41 @@ export function Chat({ open }: { open: (id: string, fid?: string) => void }) {
             )}
           </section>
         ))}
+      </div>
+      <div className="chat-input">
+        {" "}
+        <form
+          className="question-box"
+          onSubmit={(e) => {
+            e.preventDefault();
+            ask(query);
+          }}
+        >
+          <input
+            maxLength={400}
+            disabled={busy}
+            aria-label="你的问题"
+            value={query}
+            onChange={(e) => write(e.target.value)}
+            placeholder="想从哪一段经历聊起？"
+          />
+          <button
+            className="primary shrink-0"
+            aria-label="发送问题"
+            disabled={busy || !query.trim()}
+          >
+            <ArrowUp size={21} />
+          </button>
+        </form>
+        {busy && <p role="status">正在查找原文并核对依据…</p>}
+        {err && (
+          <p role="alert">
+            {err}{" "}
+            <button disabled={busy || !query.trim()} onClick={() => ask(query)}>
+              重试
+            </button>
+          </p>
+        )}
       </div>
     </>
   );

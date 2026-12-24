@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, CloudOff } from "lucide-react";
+import { Check, CloudOff, CalendarDays, Clock3, Save } from "lucide-react";
 import { api, today, type Entry } from "./api";
 
-type Draft = {
+import { Editor } from "./Editor";
+import { type Extra, hasData, payload, useFiles, forget } from "./entries";
+type Draft = Extra & {
   draft_id: string;
   content: string;
   record_date: string;
@@ -28,7 +30,10 @@ export function Composer({
   saved: (id: string) => void;
 }) {
   const prefix = "shiguang.draft." + owner + ".";
+  const [generation, resetEditor] = useState(0);
   const [draft, set] = useState(() => fresh());
+  const urls = useFiles(owner, draft.attachments || []);
+  const [uploading, onBusy] = useState(false);
   const [others, list] = useState<Draft[]>([]);
   const [warning, warn] = useState("");
   const [message, note] = useState("");
@@ -56,8 +61,16 @@ export function Composer({
     }
     return found.sort((a, b) => b.updated - a.updated);
   }
+  const startBlank = useRef(
+    new URLSearchParams(location.search).get("new") === "1",
+  );
   useEffect(() => {
     try {
+      if (startBlank.current) {
+        list(read());
+        history.replaceState(history.state, "", "/");
+        return;
+      }
       const [latest, ...rest] = read();
       if (latest) {
         storedId.current = latest.draft_id;
@@ -67,8 +80,9 @@ export function Composer({
       list(rest);
     } catch {
       warn(storageWarning);
+    } finally {
+      ready(true);
     }
-    ready(true);
   }, [owner]);
   useEffect(() => {
     function changed(e: StorageEvent) {
@@ -82,7 +96,7 @@ export function Composer({
       }
     }
     function before(e: BeforeUnloadEvent) {
-      if (warning && draft.content) {
+      if (warning && hasData(draft)) {
         e.preventDefault();
         e.returnValue = true;
       }
@@ -97,22 +111,43 @@ export function Composer({
 
   // Publish a new snapshot before retiring only the exact version we edited.
   // Two tabs editing the same snapshot can keep both branches.
-  function update(content: string, date: string) {
-    const next = fresh(content, date);
+  function update(patch: Partial<Draft>, clear = false) {
+    const next = clear
+      ? fresh()
+      : { ...draft, ...patch, draft_id: fresh().draft_id, updated: Date.now() };
     set(next);
     fail("");
     note("");
     try {
-      if (content)
+      if (hasData(next))
         localStorage.setItem(prefix + next.draft_id, JSON.stringify(next));
       if (storedId.current) localStorage.removeItem(prefix + storedId.current);
-      storedId.current = content ? next.draft_id : "";
+      storedId.current = hasData(next) ? next.draft_id : "";
+      if (clear || patch.attachments) forget(owner, draft.attachments);
       warn("");
-      note(content ? "草稿仅存于本机 · 尚未提交" : "");
+      note(hasData(next) ? "草稿仅存于本机 · 尚未提交" : "");
     } catch {
       warn(storageWarning);
     }
   }
+  useEffect(() => {
+    function create() {
+      if (busy || uploading || !loaded || warning) return;
+      try {
+        list(read());
+        storedId.current = "";
+        set(fresh());
+        fail("");
+        note("");
+        resetEditor((n) => n + 1);
+        requestAnimationFrame(() => area.current?.focus());
+      } catch {
+        warn(storageWarning);
+      }
+    }
+    window.addEventListener("shiguang:new", create);
+    return () => window.removeEventListener("shiguang:new", create);
+  }, [busy, uploading, loaded, warning, owner]);
   function switchDraft(id: string) {
     try {
       const items = read();
@@ -121,6 +156,7 @@ export function Composer({
       storedId.current = next.draft_id;
       list(items.filter((x) => x !== next));
       set(next);
+      resetEditor((n) => n + 1);
       fail("");
       note("已恢复本机草稿 · 尚未提交");
     } catch {
@@ -128,13 +164,20 @@ export function Composer({
     }
   }
   async function submit() {
-    if (lock.current || !draft.content.trim() || !draft.record_date) return;
+    if (
+      lock.current ||
+      (!draft.content.trim() && !draft.attachments?.length) ||
+      uploading ||
+      !draft.record_date
+    )
+      return;
     lock.current = true;
     wait(true);
     fail("");
     try {
       const { draft_id, content, record_date } = draft;
       const r = await api<Entry>("/records", {
+        ...(await payload(owner, draft)),
         draft_id,
         content,
         record_date,
@@ -145,12 +188,14 @@ export function Composer({
         if (storedId.current)
           localStorage.removeItem(prefix + storedId.current);
         storedId.current = "";
+        forget(owner, draft.attachments);
         list(read());
         warn("");
       } catch {
         warn("记录已提交，但未能清理本机草稿，请核对后再处理。");
       }
       set(fresh());
+      resetEditor((n) => n + 1);
       note("记录已保存");
       saved(r.id);
     } catch (e) {
@@ -163,60 +208,116 @@ export function Composer({
   const count = Array.from(draft.content).length;
   return (
     <>
-      <div className="hero">
-        <div className="relative">
-          <p className="flex items-center">
-            <span className="rule" />
-            {new Date().toLocaleDateString("zh-CN", {
-              year: "numeric",
-              month: "long",
-              day: "numeric",
-              weekday: "long",
-            })}
-          </p>
-          <h1>此刻，想记下什么？</h1>
-        </div>
-      </div>
-      <section className="paper compose">
-        <textarea
-          ref={area}
-          disabled={busy || !loaded}
-          maxLength={12000}
-          value={draft.content}
-          onChange={(e) => update(e.target.value, draft.record_date)}
-          onKeyDown={(e) => {
-            if (
-              (e.ctrlKey || e.metaKey) &&
-              e.key === "Enter" &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          placeholder="一件小事，一个念头，或是此刻的心情…"
-          aria-label="记录正文"
-        />
-        <div className="compose-actions">
-          <input
-            aria-label="记录日期"
-            type="date"
-            disabled={busy}
-            value={draft.record_date}
-            onChange={(e) => update(draft.content, e.target.value)}
-          />
+      <section className="compose">
+        <header className="document-bar">
+          <CalendarDays size={16} />
+          <label className="doc-date">
+            {draft.record_date
+              ? new Date(draft.record_date + "T12:00:00").toLocaleDateString(
+                  "zh-CN",
+                  {
+                    year: "numeric",
+                    month: "long",
+                    day: "numeric",
+                    weekday: "short",
+                  },
+                )
+              : "选择日期"}
+            <input
+              aria-label="记录日期"
+              type="date"
+              disabled={busy || uploading}
+              value={draft.record_date}
+              onChange={(e) => update({ record_date: e.target.value })}
+            />
+          </label>
           <button
             className="date-shortcut"
-            disabled={busy}
+            disabled={busy || uploading}
             onClick={() =>
-              update(
-                draft.content,
-                draft.record_date === today() ? today(-1) : today(),
-              )
+              update({
+                record_date:
+                  draft.record_date === today() ? today(-1) : today(),
+              })
             }
           >
             {draft.record_date === today() ? "昨天" : "今天"}
           </button>
+
+          <Clock3 size={14} />
+          <time>
+            {new Date(draft.updated).toLocaleTimeString("zh-CN", {
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: false,
+            })}
+          </time>
+          <span className="doc-state">
+            {busy
+              ? "保存中"
+              : warning
+                ? "未暂存"
+                : hasData(draft)
+                  ? "本机草稿"
+                  : message === "记录已保存"
+                    ? "已保存"
+                    : "新记录"}
+          </span>
+        </header>
+        <Editor
+          key={generation}
+          value={draft}
+          update={update}
+          owner={owner}
+          urls={urls}
+          area={area}
+          save={submit}
+          onBusy={onBusy}
+          disabled={busy || !loaded}
+        />
+        <div className="compose-actions">
+          <div className="draft-line">
+            {" "}
+            <small role="status">
+              {warning ? (
+                <CloudOff size={14} />
+              ) : message ? (
+                <Check size={14} />
+              ) : null}
+              {warning || message || "草稿自动保存在此浏览器，提交后清除"}
+            </small>
+            {hasData(draft) && (
+              <button
+                disabled={busy || uploading}
+                onClick={() => {
+                  if (confirm("清除此份本机草稿？已提交的记录不会受到影响。")) {
+                    update({}, true);
+                    resetEditor((n) => n + 1);
+                    area.current?.focus();
+                  }
+                }}
+              >
+                清除草稿
+              </button>
+            )}
+            {others.length > 0 && (
+              <select
+                disabled={busy || uploading || !!warning}
+                value=""
+                aria-label="切换草稿"
+                onChange={(e) => switchDraft(e.target.value)}
+              >
+                <option value="" disabled>
+                  其他本机草稿（{others.length}）
+                </option>
+                {others.map((x) => (
+                  <option key={x.draft_id} value={x.draft_id}>
+                    {x.record_date} · {x.content.slice(0, 18)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
           <small className="ml-auto">
             {count}
             {draft.content.length > 11000 ? " / 12000" : ""} 字
@@ -225,51 +326,17 @@ export function Composer({
             className="primary"
             title="Ctrl / ⌘ + Enter"
             onClick={submit}
-            disabled={busy || !draft.record_date || !draft.content.trim()}
+            disabled={
+              busy ||
+              !draft.record_date ||
+              (!draft.content.trim() && !draft.attachments?.length) ||
+              uploading
+            }
           >
-            {busy ? "保存中" : "保存记录"} <ArrowUpRight size={16} />
+            <Save size={15} />
+            {busy ? "保存中" : "保存记录"}
           </button>
         </div>
-        <footer className="draft-line">
-          <small role="status">
-            {warning ? (
-              <CloudOff size={14} />
-            ) : message ? (
-              <Check size={14} />
-            ) : null}
-            {warning || message || "草稿自动保存在此浏览器，提交后清除"}
-          </small>
-          {draft.content && (
-            <button
-              disabled={busy}
-              onClick={() => {
-                if (confirm("清除此份本机草稿？已提交的记录不会受到影响。")) {
-                  update("", today());
-                  area.current?.focus();
-                }
-              }}
-            >
-              清除草稿
-            </button>
-          )}
-          {others.length > 0 && (
-            <select
-              disabled={busy || !!warning}
-              value=""
-              aria-label="切换草稿"
-              onChange={(e) => switchDraft(e.target.value)}
-            >
-              <option value="" disabled>
-                其他本机草稿（{others.length}）
-              </option>
-              {others.map((x) => (
-                <option key={x.draft_id} value={x.draft_id}>
-                  {x.record_date} · {x.content.slice(0, 18)}
-                </option>
-              ))}
-            </select>
-          )}
-        </footer>
         {error && <p role="alert">{error}</p>}
       </section>
     </>

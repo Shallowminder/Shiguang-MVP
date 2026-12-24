@@ -56,6 +56,16 @@ def run(p, api):
         route.fulfill(response=route.fetch(url=api + "/" + path, max_redirects=0))
 
     ctx.route("**/api/**", proxy)
+    if os.getenv("QA_WORKSPACE_ONLY") == "1":
+        from workspace_flow import exercise_workspace
+        exercise_workspace(ctx)
+        browser.close()
+        return
+    from journal_flow import exercise
+    if os.getenv("QA_JOURNAL_ONLY") == "1":
+        exercise(ctx)
+        browser.close()
+        return
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -418,7 +428,8 @@ def run(p, api):
     page.close()
     ctx.clear_cookies()
     from tests.browser_flow import run as original_flow
-
+    exercise(ctx)
+    ctx.clear_cookies()
     original_flow(ctx.new_page())
     browser.close()
 

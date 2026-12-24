@@ -1,8 +1,12 @@
+import { excerpt } from "./markdown";
+import Hills from "./Hills";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Orbit,
   Plus,
+  FileText,
+  SquarePen,
   BookOpen,
   Layers3,
   MessagesSquare,
@@ -19,7 +23,7 @@ import {
 import { api, type Entry } from "./api";
 
 const links = [
-  { name: "写下记录", href: "/", Icon: Plus },
+  { name: "写下记录", href: "/", Icon: SquarePen },
   { name: "我的记录", href: "/records", Icon: BookOpen },
   { name: "我的记忆", href: "/memory", Icon: Layers3 },
   { name: "记忆对话", href: "/chat", Icon: MessagesSquare },
@@ -34,7 +38,7 @@ type Props = {
   children: ReactNode;
 };
 
-function usePreference(key: string) {
+export function usePreference(key: string) {
   const [enabled, setEnabled] = useState(() => {
     try {
       return localStorage.getItem(key) === "1";
@@ -168,6 +172,22 @@ export function Sidebar({
             <X size={20} />
           </button>
         </div>
+        <Link
+          className="new-entry"
+          href="/?new=1"
+          title="新建记录"
+          aria-label="新建记录"
+          onClick={(e) => {
+            dismiss();
+            if (!section && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+              e.preventDefault();
+              window.dispatchEvent(new Event("shiguang:new"));
+            }
+          }}
+        >
+          <Plus size={18} />
+          <span>新建记录</span>
+        </Link>
         <nav aria-label="主导航">
           {links.map(({ name, href, Icon }, i) => (
             <Link
@@ -215,7 +235,8 @@ export function Sidebar({
                     open(r.id);
                   }}
                 >
-                  <span>{r.content.trim().slice(0, 60)}</span>
+                  <FileText size={14} />
+                  <span>{excerpt(r.content).title}</span>
                   <time dateTime={r.record_date}>
                     {r.record_date.slice(5).replace("-", "/")}
                   </time>
@@ -225,6 +246,9 @@ export function Sidebar({
             </div>
           </section>
         )}
+        <div className="rail-art">
+          <Hills />
+        </div>
         <div ref={account} className="rail-account">
           <button
             className="account-trigger"

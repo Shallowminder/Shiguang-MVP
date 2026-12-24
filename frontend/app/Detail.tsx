@@ -2,14 +2,39 @@ import { useEffect, useRef, useState } from "react";
 import { X, ChevronRight } from "lucide-react";
 import { api, Entry } from "./api";
 
-import { labels, reviewFact, type Fact } from "./MemoryShelf";
+import { Inspector } from "./Inspector";
+import { jumpToHeading } from "./markdown";
+import { Editor, Rendered } from "./Editor";
+import { Attachments } from "./Attachments";
+import {
+  type Extra,
+  type FileItem,
+  type Mark,
+  useFiles,
+  payload,
+  forget,
+  sources,
+  kinds,
+  dimensions,
+} from "./entries";
+import {
+  labels,
+  reviewFact,
+  type Fact,
+  evidence,
+  provenance,
+} from "./MemoryShelf";
 type DetailData = {
-  record: Entry;
+  record: Entry & Extra & { markdown?: string };
+  marks: Mark[];
+  attachments: FileItem[];
   facts: (Fact & { confidence: number })[];
   related?: Entry[];
 };
 export function Detail({
+  heading,
   id,
+  owner,
   focus,
   editFocus,
   close,
@@ -17,17 +42,125 @@ export function Detail({
   open,
 }: {
   id: string;
+  owner: string;
+  heading?: number;
   focus?: string;
   editFocus?: boolean;
   close: () => void;
-  changed: () => void;
+  changed: (removed: boolean) => void;
   open: (id: string) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null),
     [data, set] = useState<DetailData>(),
     [err, error] = useState(""),
     [busy, wait] = useState(false);
-  const [edit, draft] = useState<Entry | null>(null);
+  const [edit, draft] = useState<(Entry & Extra) | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [uploading, onBusy] = useState(false);
+  const [factKind, choose] = useState("");
+  const urls = useFiles(owner, edit?.attachments || data?.attachments || []);
+  const pending =
+    data?.facts.filter((f) => f.confirmation_status === "pending") || [];
+  const analyzing =
+    data?.record.processing_status === "pending" ||
+    data?.attachments?.some((f) => f.status === "pending");
+  const cacheKey = "shiguang.edit." + owner + "." + id;
+  const [draftNote, showNote] = useState("");
+  function beginEdit() {
+    if (!data) return;
+    const r = data.record;
+    let current: Entry & Extra = {
+      ...r,
+      marks: data.marks?.filter((m) => ["module", "manual"].includes(m.source)),
+      attachments: data.attachments || [],
+    };
+    showNote("");
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(cacheKey) || "null");
+      if (stored?.id === id && stored?.version === r.version) {
+        current = { ...current, ...stored };
+        showNote("已恢复本标签页内的编辑草稿，尚未提交。");
+      } else if (stored) {
+        showNote("记录版本已更新，未自动覆盖新内容。");
+      }
+    } catch {
+      showNote("当前无法读取本机编辑草稿。");
+    }
+    draft(current);
+  }
+  function changeEdit(patch: Partial<Entry & Extra>) {
+    if (!edit) return;
+    const next = { ...edit, ...patch };
+    draft(next);
+    try {
+      sessionStorage.setItem(cacheKey, JSON.stringify(next));
+      showNote("编辑草稿仅在此标签页保留。");
+      if (patch.attachments)
+        forget(
+          owner,
+          edit.attachments?.filter(
+            (f) => !patch.attachments?.some((x) => x.id === f.id),
+          ),
+        );
+    } catch {
+      showNote("无法暂存，请先复制内容再离开页面。");
+    }
+  }
+  function discard() {
+    try {
+      sessionStorage.removeItem(cacheKey);
+    } catch {
+      /* Storage is unavailable. */
+    }
+    forget(owner, edit?.attachments);
+  }
+  function cancel() {
+    discard();
+    draft(null);
+  }
+  function saveEdit() {
+    if (
+      !edit ||
+      uploading ||
+      busy ||
+      !edit.record_date ||
+      (!edit.content.trim() && !edit.attachments?.length)
+    )
+      return;
+    run(async () => {
+      const extra = await payload(owner, edit);
+      await api(
+        path,
+        {
+          content: edit.content,
+          record_date: edit.record_date,
+          version: edit.version,
+          ...extra,
+        },
+        "PUT",
+      );
+      discard();
+    });
+  }
+  function confirmAll() {
+    if (
+      !pending.length ||
+      !confirm(
+        "确认本条记录中全部 " + pending.length + " 条待确认线索，并加入标签？",
+      )
+    )
+      return;
+    run(() =>
+      api(
+        path + "/confirm",
+        pending.map((f) => ({
+          id: f.id,
+          status: "confirmed",
+          expected_content: f.fact_content,
+        })),
+      ),
+    );
+  }
   const [editingFactId, setEditingFactId] = useState<string | null>(null);
   const [factDraft, setFactDraft] = useState("");
   const path = "/records/" + id;
@@ -48,9 +181,15 @@ export function Detail({
         ?.scrollIntoView({ block: "center" }),
     );
   }, [data, focus, editFocus]);
+  useEffect(() => {
+    if (heading === undefined || !data || focused.current) return;
+    focused.current = true;
+    requestAnimationFrame(() => jumpToHeading(modal.current, heading));
+  }, [data, heading]);
   function leave() {
-    if (busy) return;
+    if (busy || uploading) return;
     if ((edit || editingFactId) && !confirm("放弃尚未保存的修改？")) return;
+    if (edit) cancel();
     close();
   }
   async function load() {
@@ -66,12 +205,7 @@ export function Detail({
     load().catch((e) => error(e.message));
   }, [id]);
   useEffect(() => {
-    if (
-      !busy &&
-      !edit &&
-      !editingFactId &&
-      data?.record.processing_status === "pending"
-    ) {
+    if (!busy && !edit && !editingFactId && analyzing) {
       const i = setTimeout(() => load().catch((e) => error(e.message)), 1600);
       return () => clearTimeout(i);
     }
@@ -84,9 +218,11 @@ export function Detail({
       await fn();
       draft(null);
       setEditingFactId(null);
-      changed();
-      if (remove) close();
-      else await load();
+      changed(remove);
+      if (remove) {
+        discard();
+        close();
+      } else await load();
     } catch (e) {
       error((e as Error).message);
     } finally {
@@ -98,6 +234,7 @@ export function Detail({
   }
   function beginFactEdit(f: Fact) {
     setEditingFactId(f.id);
+    choose(f.fact_type);
     setFactDraft(f.fact_content);
     error("");
   }
@@ -111,7 +248,15 @@ export function Detail({
       error("单条记忆最多 300 个字符。");
       return;
     }
-    run(() => reviewFact(id, f, "confirmed", content));
+    run(() =>
+      reviewFact(
+        id,
+        f,
+        "confirmed",
+        content,
+        factKind !== f.fact_type ? factKind : undefined,
+      ),
+    );
   }
   const r = data?.record;
   return (
@@ -123,200 +268,304 @@ export function Detail({
         leave();
       }}
     >
-      <div className="headline">
-        <h2>{r?.record_date || "打开记录"}</h2>
-        <button aria-label="关闭" disabled={busy} onClick={leave}>
-          <X />
-        </button>
-      </div>
-      {!data && !err && <p role="status">正在打开原文…</p>}
-      {err && (
-        <p role="alert">
-          {err}{" "}
-          {!edit && !editingFactId && (
-            <button onClick={() => load().catch((e) => error(e.message))}>
-              重新读取
+      {r && data && !edit && (
+        <Inspector
+          value={{
+            ...r,
+            content: r.markdown ? r.content : "",
+            marks: data.marks,
+            attachments: data.attachments,
+          }}
+          onJump={(i) => jumpToHeading(modal.current, i)}
+          context={
+            <button
+              className="panel-link"
+              disabled={busy || !!editingFactId}
+              onClick={beginEdit}
+            >
+              编辑记录属性
             </button>
-          )}
-        </p>
+          }
+        />
       )}
-      {r && (
-        <fieldset disabled={busy} className="space-y-4 pt-4">
-          {edit ? (
-            <>
-              <input
-                type="date"
-                value={edit.record_date}
-                onChange={(e) =>
-                  draft({ ...edit, record_date: e.target.value })
-                }
-              />
-              <textarea
-                rows={6}
-                maxLength={12000}
-                value={edit.content}
-                onChange={(e) => draft({ ...edit, content: e.target.value })}
-              />
-              <p>保存后将清除旧提取和修正，重新处理原文。</p>
-              <button
-                className="primary"
-                disabled={
-                  !edit.record_date ||
-                  !edit.content.trim() ||
-                  (edit.content === r.content &&
-                    edit.record_date === r.record_date)
-                }
-                onClick={() => run(() => api(path, edit, "PUT"))}
-              >
-                保存修改
-              </button>{" "}
-              <button className="ghost" onClick={() => draft(null)}>
-                取消
-              </button>
-            </>
-          ) : (
-            <>
-              <article className="whitespace-pre-wrap text-base">
-                {r.content}
-              </article>
-              <div className="flex flex-wrap gap-4 text-sm">
-                <button disabled={!!editingFactId} onClick={() => draft(r)}>
-                  编辑原文
+      <div className="detail-scroll">
+        <div className="detail-document">
+          <div className="headline">
+            <h2>{r?.record_date || "打开记录"}</h2>
+            <button aria-label="关闭" disabled={busy} onClick={leave}>
+              <X />
+            </button>
+          </div>
+          {!data && !err && <p role="status">正在打开原文…</p>}
+          {err && (
+            <p role="alert">
+              {err}{" "}
+              {!edit && !editingFactId && (
+                <button onClick={() => load().catch((e) => error(e.message))}>
+                  重新读取
                 </button>
-                <button
-                  className="danger"
-                  disabled={!!editingFactId}
-                  onClick={() =>
-                    confirm("永久删除原文、提取信息和向量？") &&
-                    run(() => api(path, undefined, "DELETE"), true)
-                  }
-                >
-                  删除
-                </button>
-                <small className="ml-auto">
-                  写于 {new Date(r.created_at).toLocaleString("zh-CN")}
-                </small>
-              </div>
-              <div className="headline">
-                <h2>记忆线索</h2>
-                <button
-                  className="link"
-                  disabled={!!editingFactId}
-                  onClick={() => run(() => api(path + "/retry", {}))}
-                >
-                  重新处理
-                </button>
-              </div>
-              <p>
-                {
-                  (
-                    {
-                      pending: "原文已保存，正在整理…",
-                      failed: "信息提取失败，原文已保存，可重新处理。",
-                      partial: "向量生成失败，可按关键词检索或重新处理。",
-                      ready: "请核对以下理解，你可以随时修正。",
-                    } as Record<string, string>
-                  )[r.processing_status]
-                }
-              </p>
-              {data?.facts.map((f) => (
-                <div
-                  key={f.id}
-                  id={"fact-" + f.id}
-                  data-state={f.confirmation_status}
-                  className={
-                    "fact space-y-2" + (focus === f.id ? " selected-fact" : "")
-                  }
-                >
-                  <small>
-                    {labels[f.fact_type] || "记忆"} ·{" "}
-                    {f.provider === "mock"
-                      ? "Mock 规则"
-                      : "DeepSeek · 原始置信度 " +
-                        Math.round(f.confidence * 100) +
-                        "%"}{" "}
-                    ·{" "}
-                    {f.confirmation_status === "confirmed"
-                      ? f.user_corrected
-                        ? "你已修正"
-                        : "已确认"
-                      : f.confirmation_status === "rejected"
-                        ? "已拒绝"
-                        : "待确认"}
-                  </small>
-                  {editingFactId === f.id ? (
-                    <div className="space-y-2">
-                      <textarea
-                        aria-label="修改后的记忆"
-                        rows={3}
-                        maxLength={300}
-                        value={factDraft}
-                        onChange={(e) => setFactDraft(e.target.value)}
-                      />
-                      <small>
-                        修改只更新你的记忆理解，原始记录和原文依据保持不变。
-                      </small>
-                      <div className="flex flex-wrap gap-4 text-sm">
-                        <button
-                          className="primary"
-                          onClick={() => saveFactEdit(f)}
-                        >
-                          保存修改
-                        </button>
-                        <button
-                          className="ghost"
-                          onClick={() => setEditingFactId(null)}
-                        >
-                          取消
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div>{f.fact_content}</div>
-                      <blockquote>原文依据：「{f.source_quote}」</blockquote>
-                      <fieldset
-                        disabled={!!edit || !!editingFactId}
-                        className="flex gap-5 text-sm"
-                      >
-                        {f.confirmation_status !== "confirmed" && (
-                          <button onClick={() => review(f, "confirmed")}>
-                            确认
-                          </button>
-                        )}
-                        <button onClick={() => beginFactEdit(f)}>修改</button>
-                        {f.confirmation_status !== "rejected" && (
-                          <button onClick={() => review(f, "rejected")}>
-                            拒绝
-                          </button>
-                        )}
-                      </fieldset>
-                    </>
-                  )}
-                </div>
-              ))}
-              {data?.related?.length ? (
+              )}
+            </p>
+          )}
+          {r && (
+            <fieldset disabled={busy} className="space-y-4 pt-4">
+              {edit ? (
                 <>
-                  <h2>相同主题</h2>
-                  <small>根据未拒绝的同名主题关联，可能包含待确认线索。</small>
-                  {data.related.map((item) => (
-                    <button
-                      key={item.id}
-                      className="row"
-                      disabled={!!edit || !!editingFactId}
-                      onClick={() => open(item.id)}
-                    >
-                      <time>{item.record_date}</time>
-                      <span className="line-clamp-2">{item.content}</span>
-                      <ChevronRight size={15} />
-                    </button>
-                  ))}
+                  <input
+                    aria-label="修改记录日期"
+                    type="date"
+                    value={edit.record_date}
+                    onChange={(e) =>
+                      changeEdit({ record_date: e.target.value })
+                    }
+                  />
+                  <Editor
+                    value={edit}
+                    owner={owner}
+                    urls={urls}
+                    area={area}
+                    onBusy={onBusy}
+                    save={saveEdit}
+                    update={changeEdit}
+                  />
+                  {draftNote && <small role="status">{draftNote}</small>}
+                  <p>
+                    修改原文或日期会重新提取正文并清除旧正文审核。修改转写会清除该录音的旧识别，原始录音保持不变。
+                  </p>
+                  <button
+                    className="primary"
+                    disabled={
+                      uploading ||
+                      !edit.record_date ||
+                      (!edit.content.trim() && !edit.attachments?.length)
+                    }
+                    onClick={saveEdit}
+                  >
+                    保存修改
+                  </button>
+                  <button
+                    disabled={uploading}
+                    className="ghost"
+                    onClick={cancel}
+                  >
+                    取消
+                  </button>
                 </>
-              ) : null}
-            </>
+              ) : (
+                <>
+                  {r.event_start && (
+                    <p>
+                      事件时间 · {r.event_start.replace("T", " ").slice(0, 16)}{" "}
+                      {r.event_end &&
+                        " 至 " + r.event_end.replace("T", " ").slice(0, 16)}
+                    </p>
+                  )}
+                  <article className="text-base">
+                    {r.markdown ? (
+                      <Rendered text={r.content} urls={urls} />
+                    ) : (
+                      <div className="whitespace-pre-wrap">{r.content}</div>
+                    )}
+                  </article>
+                  <Attachments items={data?.attachments || []} urls={urls} />
+                  <div className="tokens record-marks">
+                    {[...new Set(data?.marks?.map((m) => m.id))].map((tid) => {
+                      const entries = data!.marks.filter((m) => m.id === tid),
+                        tag = entries[0];
+                      return (
+                        <a href={"/records?tag=" + tid} key={tid}>
+                          {dimensions[tag.kind]} · {tag.name}{" "}
+                          {entries.find((m) => m.note)?.note}
+                          <small>
+                            {[
+                              ...new Set(entries.map((m) => sources[m.source])),
+                            ].join("、")}
+                          </small>
+                        </a>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap gap-4 text-sm">
+                    <button disabled={!!editingFactId} onClick={beginEdit}>
+                      编辑原文
+                    </button>
+                    <button
+                      className="danger"
+                      disabled={!!editingFactId}
+                      onClick={() =>
+                        confirm("永久删除原文、提取信息和向量？") &&
+                        run(() => api(path, undefined, "DELETE"), true)
+                      }
+                    >
+                      删除
+                    </button>
+                    <small className="ml-auto">
+                      写于 {new Date(r.created_at).toLocaleString("zh-CN")}
+                    </small>
+                  </div>
+                  <div className="headline">
+                    <h2>记忆线索</h2>
+                    <button
+                      className="link"
+                      disabled={!!editingFactId}
+                      onClick={() => run(() => api(path + "/retry", {}))}
+                    >
+                      重新处理
+                    </button>
+                  </div>
+                  <p>
+                    {
+                      (
+                        {
+                          pending: "原文已保存，正在整理…",
+                          failed: "信息提取失败，原文已保存，可重新处理。",
+                          partial: "向量生成失败，可按关键词检索或重新处理。",
+                          ready: "请核对以下理解，你可以随时修正。",
+                        } as Record<string, string>
+                      )[r.processing_status]
+                    }
+                  </p>
+                  {pending.length > 1 && (
+                    <button disabled={!!editingFactId} onClick={confirmAll}>
+                      批量确认（{pending.length}）
+                    </button>
+                  )}
+                  {data?.facts.map((f) => (
+                    <div
+                      key={f.id}
+                      id={"fact-" + f.id}
+                      data-state={f.confirmation_status}
+                      className={
+                        "fact space-y-2" +
+                        (focus === f.id ? " selected-fact" : "")
+                      }
+                    >
+                      <small>
+                        {labels[f.fact_type] || "记忆"} · {provenance(f)} ·
+                        {f.confirmation_status === "confirmed"
+                          ? f.user_corrected
+                            ? "你已修正"
+                            : "已确认"
+                          : f.confirmation_status === "rejected"
+                            ? "已拒绝"
+                            : f.confirmation_status === "ignored"
+                              ? "已忽略"
+                              : "待确认"}
+                      </small>
+                      {editingFactId === f.id ? (
+                        <div className="space-y-2">
+                          <select
+                            aria-label="修正类别"
+                            value={factKind}
+                            onChange={(e) => choose(e.target.value)}
+                          >
+                            {Object.entries(labels)
+                              .filter(
+                                ([k]) =>
+                                  k === f.fact_type ||
+                                  kinds.some((x) => x === k),
+                              )
+                              .map(([k, n]) => (
+                                <option value={k} key={k}>
+                                  {n}
+                                </option>
+                              ))}
+                          </select>
+                          <textarea
+                            aria-label="修改后的记忆"
+                            rows={3}
+                            maxLength={300}
+                            value={factDraft}
+                            onChange={(e) => setFactDraft(e.target.value)}
+                          />
+                          <small>
+                            修改只更新你的记忆理解，原始记录和原文依据保持不变。
+                          </small>
+                          <div className="flex flex-wrap gap-4 text-sm">
+                            <button
+                              className="primary"
+                              onClick={() => saveFactEdit(f)}
+                            >
+                              保存修改
+                            </button>
+                            <button
+                              className="ghost"
+                              onClick={() => setEditingFactId(null)}
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div>{f.fact_content}</div>
+                          <blockquote>
+                            {evidence(f)}：「{f.source_quote}」
+                          </blockquote>
+                          {f.media_id && (
+                            <button
+                              onClick={() =>
+                                document
+                                  .getElementById("media-" + f.media_id)
+                                  ?.scrollIntoView({ block: "center" })
+                              }
+                            >
+                              定位原附件
+                            </button>
+                          )}
+                          <fieldset
+                            disabled={!!edit || !!editingFactId}
+                            className="flex gap-5 text-sm"
+                          >
+                            {f.confirmation_status !== "confirmed" && (
+                              <button onClick={() => review(f, "confirmed")}>
+                                确认
+                              </button>
+                            )}
+                            <button onClick={() => beginFactEdit(f)}>
+                              修改
+                            </button>
+                            {f.confirmation_status === "pending" && (
+                              <button onClick={() => review(f, "ignored")}>
+                                忽略
+                              </button>
+                            )}
+                            {f.confirmation_status !== "rejected" && (
+                              <button onClick={() => review(f, "rejected")}>
+                                拒绝
+                              </button>
+                            )}
+                          </fieldset>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                  {data?.related?.length ? (
+                    <>
+                      <h2>相同主题</h2>
+                      <small>
+                        根据待确认或已确认的同名主题关联，可能包含待确认线索。
+                      </small>
+                      {data.related.map((item) => (
+                        <button
+                          key={item.id}
+                          className="row"
+                          disabled={!!edit || !!editingFactId}
+                          onClick={() => open(item.id)}
+                        >
+                          <time>{item.record_date}</time>
+                          <span className="line-clamp-2">{item.content}</span>
+                          <ChevronRight size={15} />
+                        </button>
+                      ))}
+                    </>
+                  ) : null}
+                </>
+              )}
+            </fieldset>
           )}
-        </fieldset>
-      )}
+        </div>
+      </div>
     </dialog>
   );
 }

@@ -2,7 +2,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from . import ai, prompts
-from .db import Fact, Record, config, uid
+from .db import Fact, Media, Record, config, uid
 from .search import confirmed_facts, retrieve, terms
 
 
@@ -58,9 +58,7 @@ def respond(db, owner, query):
             words = terms(query.q)
             source["matched"] = any(w in x["quote"].lower() for w in words)
             for fact in source["facts"]:
-                fact["matched"] = any(
-                    w in fact["fact_content"].lower() for w in words
-                )
+                fact["matched"] = any(w in fact["fact_content"].lower() for w in words)
         sources.append(source)
     db.rollback()  # release the connection during generation
     try:
@@ -77,14 +75,18 @@ def respond(db, owner, query):
             return result
         x = items[c.index]
         source_facts = facts_by_record.get(x["id"], [])
-        cited_fact = next(
-            (
-                f
-                for f in source_facts
-                if f["id"] == c.fact_id and f["fact_content"] == c.quote
-            ),
-            None,
-        ) if c.fact_id else None
+        cited_fact = (
+            next(
+                (
+                    f
+                    for f in source_facts
+                    if f["id"] == c.fact_id and f["fact_content"] == c.quote
+                ),
+                None,
+            )
+            if c.fact_id
+            else None
+        )
         # Be tolerant of providers omitting fact_id when the exact corrected
         # content uniquely identifies one confirmed fact in this source.
         if not cited_fact and not c.fact_id:
@@ -116,10 +118,22 @@ def respond(db, owner, query):
                     Fact.confirmation_status == "confirmed",
                 )
             )
+            evidence = row.content
+            if current_fact and current_fact.media_id:
+                evidence = (
+                    db.scalar(
+                        select(Media.transcript).where(
+                            Media.id == current_fact.media_id,
+                            Media.record_id == row.id,
+                            Media.user_id == owner,
+                        )
+                    )
+                    or ""
+                )
             if (
                 not current_fact
                 or current_fact.fact_content != c.quote
-                or current_fact.source_quote not in row.content
+                or current_fact.source_quote not in evidence
             ):
                 return result
             selected[(c.index, cited_fact["id"])] = {
@@ -132,6 +146,11 @@ def respond(db, owner, query):
                 "fact_type": current_fact.fact_type,
                 "user_corrected": cited_fact["user_corrected"],
                 "source_quote": current_fact.source_quote,
+                **(
+                    {"source_kind": current_fact.source_kind}
+                    if current_fact.media_id
+                    else {}
+                ),
             }
         else:
             if c.quote not in row.content:

@@ -41,7 +41,8 @@ def related(db, owner, rid, facts):
     topics = [
         f.fact_content
         for f in facts
-        if f.fact_type == "topic" and f.confirmation_status != "rejected"
+        if f.fact_type == "topic"
+        and f.confirmation_status not in ("rejected", "ignored")
     ]
     if not topics:
         return []
@@ -55,7 +56,7 @@ def related(db, owner, rid, facts):
                     Fact.user_id == owner,
                     Fact.fact_type == "topic",
                     Fact.fact_content.in_(topics),
-                    Fact.confirmation_status != "rejected",
+                    Fact.confirmation_status.not_in(["rejected", "ignored"]),
                 )
             ),
         )
@@ -95,6 +96,7 @@ def confirmed_facts(db, owner, record_ids):
                 "fact_type": fact.fact_type,
                 "fact_content": fact.fact_content,
                 "source_quote": fact.source_quote,
+                **({"source_kind": fact.source_kind} if fact.media_id else {}),
                 "user_corrected": fact.id in corrected,
             }
         )
@@ -181,9 +183,7 @@ def retrieve(db, owner, query):
                 matched_facts[rid] = [
                     fact
                     for fact in facts
-                    if any(
-                        w in fact["fact_content"].lower() for w in words
-                    )
+                    if any(w in fact["fact_content"].lower() for w in words)
                     or (correction_query and fact["user_corrected"])
                 ]
         if words:

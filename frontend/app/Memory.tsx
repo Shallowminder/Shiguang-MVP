@@ -6,6 +6,7 @@ export type MatchedFact = {
   id: string;
   fact_type: string;
   fact_content: string;
+  source_kind?: string;
   source_quote: string;
   user_corrected: boolean;
 };
@@ -20,6 +21,7 @@ export type Hit = {
   fact_id?: string;
   fact_type?: string;
   user_corrected?: boolean;
+  source_kind?: string;
   source_quote?: string;
 };
 export function Source({
@@ -52,7 +54,12 @@ export function Source({
           <span className="whitespace-pre-wrap">{item.quote}</span>
           {item.source_quote && (
             <small className="memory-original">
-              原文依据：「{item.source_quote}」
+              {item.source_kind === "audio"
+                ? "转写依据"
+                : item.source_kind === "image"
+                  ? "图像依据"
+                  : "原文依据"}
+              ：「{item.source_quote}」
             </small>
           )}
         </span>
@@ -66,7 +73,12 @@ export function Source({
               </small>
               <span>{fact.fact_content}</span>
               <small className="memory-original">
-                原文依据：「{fact.source_quote}」
+                {fact.source_kind === "audio"
+                  ? "转写依据"
+                  : fact.source_kind === "image"
+                    ? "图像依据"
+                    : "原文依据"}
+                ：「{fact.source_quote}」
               </small>
             </span>
           ))}
@@ -77,9 +89,11 @@ export function Source({
 }
 export function Memory({
   open,
+  changed,
   revision,
 }: {
   open: (id: string, fid?: string, edit?: boolean) => void;
+  changed: () => void;
   revision: number;
 }) {
   const [tab, change] = useState(0);
@@ -103,6 +117,7 @@ export function Memory({
         <SearchMemory open={open} revision={revision} />
       ) : (
         <MemoryShelf
+          changed={changed}
           key={tab}
           open={open}
           revision={revision}

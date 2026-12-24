@@ -19,6 +19,8 @@ class Candidate(BaseModel):
         "goal",
         "time",
         "location",
+        "weather",
+        "custom",
         "preference",
     ]
     fact_content: str = Field(min_length=1, max_length=300, pattern=r"\S")
@@ -99,7 +101,10 @@ class Mock:
         rules = {
             "topic": "人工智能|AI|会计|计算机|职业|算法|网球|旅行|读书",
             "emotion": "开心|高兴|快乐|失落|难过|焦虑|兴奋|担心|迷茫",
-            "time": "今天|最近|昨天|周末",
+            "time": "今天|最近|昨天|周末|去年[一二三四五六七八九十]+月",
+            "weather": "晴天|阴天|雨天|下雪|下雨|晴朗",
+            "person": "朋友|老师|同学|家人|父母|同事",
+            "location": "校园|图书馆|学校|公园|车站",
             "activity": "学习|跑步|散步|爬山|游泳|打球",
             "preference": r"(?:喜欢|热爱|对)[^，。！？\n]{1,26}(?:兴趣|好奇|$)",
         }

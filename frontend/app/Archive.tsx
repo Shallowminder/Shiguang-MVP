@@ -1,12 +1,24 @@
-import { useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, List } from "lucide-react";
-import { today, type Entry } from "./api";
+import { TagLibrary } from "./TagLibrary";
+import { useEffect, useRef, useState } from "react";
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  List,
+  Plus,
+} from "lucide-react";
+import { excerpt } from "./markdown";
+import { type Mark } from "./entries";
+import Link from "next/link";
+import { api, today, type Entry } from "./api";
 import { DateRange, FilterText, useBrowse } from "./Browse";
 
 export function Archive({
   open,
   revision,
+  changed,
 }: {
+  changed: () => void;
   open: (id: string) => void;
   revision: number;
 }) {
@@ -15,6 +27,12 @@ export function Archive({
     [start, from] = useState(""),
     [end, to] = useState(""),
     [day, pick] = useState("");
+  const [eventDates, byEvent] = useState(false);
+  const [ids, select] = useState<string[]>(() => {
+      const tag = new URLSearchParams(window.location.search).get("tag");
+      return tag && /^[a-f0-9]{32}$/.test(tag) ? [tag] : [];
+    }),
+    [recordType, filter] = useState("");
   const now = today();
   const [month, move] = useState(
     () => new Date(now.slice(0, 7) + "-01T12:00:00"),
@@ -31,6 +49,9 @@ export function Archive({
     "/archive",
     {
       q: q.trim(),
+      tag_ids: ids,
+      record_type: recordType,
+      event_dates: !calendar && eventDates,
       ...(calendar
         ? {
             calendar: true,
@@ -47,6 +68,10 @@ export function Archive({
     <>
       <div className="page-title">
         <h1>我的记录</h1>
+        <Link className="archive-new" href="/?new=1">
+          <Plus size={16} />
+          新建记录
+        </Link>
         <div className="segments">
           <button aria-pressed={!calendar} onClick={() => toggle(false)}>
             <List size={16} />
@@ -61,6 +86,34 @@ export function Archive({
       <div className="browse-bar">
         <FilterText label="搜索原文" value={q} set={search} />
         {!calendar && <DateRange {...{ start, end, from, to }} />}
+      </div>
+      <div className="archive-extra">
+        <select
+          aria-label="记录类型"
+          value={recordType}
+          onChange={(e) => filter(e.target.value)}
+        >
+          <option value="">全部记录</option>
+          <option value="text">纯文字</option>
+          <option value="image">含图片</option>
+          <option value="audio">含录音</option>
+        </select>
+        {!calendar && (
+          <select
+            aria-label="筛选时间依据"
+            value={eventDates ? "event" : "record"}
+            onChange={(e) => byEvent(e.target.value === "event")}
+          >
+            <option value="record">记录日期</option>
+            <option value="event">事件时间</option>
+          </select>
+        )}
+        <TagLibrary
+          revision={revision}
+          ids={ids}
+          select={select}
+          changed={changed}
+        />
       </div>
       {calendar && (
         <section className="month" aria-label="按月浏览">
@@ -117,28 +170,93 @@ export function Archive({
       {status ||
         (!items.length && (
           <p className="quiet">
-            {q || start || end || calendar
+            {q ||
+            start ||
+            end ||
+            calendar ||
+            eventDates ||
+            ids.length ||
+            recordType
               ? "这个范围内没有匹配的记录，试试其他日期或词语。"
               : "写下的第一条记录，会出现在这里。"}
           </p>
         ))}
       <div className="timeline">
-        {items.map((r, i) => (
-          <div key={r.id}>
-            {items[i - 1]?.record_date !== r.record_date && (
-              <time dateTime={r.record_date}>
-                {r.record_date === now ? "今天 · " : ""}
-                {r.record_date}
-              </time>
-            )}
-            <button className="row" onClick={() => open(r.id)}>
-              <span className="line-clamp-3">{r.content}</span>
-              <ChevronRight size={16} />
-            </button>
-          </div>
+        {items.map((r) => (
+          <RecordRow
+            key={r.id + "." + r.version + "." + revision}
+            record={r}
+            open={open}
+          />
         ))}
       </div>
       {pager}
     </>
+  );
+}
+
+// /archive returns the original text but no tag associations. Load these only
+// for visible rows, using the same account-scoped detail route as the reader.
+function RecordRow({
+  record: r,
+  open,
+}: {
+  record: Entry;
+  open: (id: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [labels, set] = useState<string[]>([]);
+  const { title, summary } = excerpt(r.content);
+  useEffect(() => {
+    const c = new AbortController();
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      observer.disconnect();
+      api<{ marks: Mark[] }>("/records/" + r.id, undefined, "GET", c.signal)
+        .then(({ marks }) => {
+          if (!c.signal.aborted) set([...new Set(marks.map((m) => m.name))]);
+        })
+        .catch(() => {
+          /* Optional summary. Opening the entry retries the detail request. */
+        });
+    });
+    if (ref.current) observer.observe(ref.current);
+    return () => {
+      observer.disconnect();
+      c.abort();
+    };
+  }, [r.id]);
+  return (
+    <div className="record-row" ref={ref}>
+      <div className="row-meta">
+        <time dateTime={r.record_date}>
+          {r.record_date === today() ? "今天 · " : ""}
+          {r.record_date}
+        </time>
+        <small>
+          {{
+            pending: "整理中",
+            ready: "已整理",
+            partial: "部分完成",
+            failed: "待重试",
+          }[r.processing_status] || "已保存"}
+        </small>
+      </div>
+      <button className="row" onClick={() => open(r.id)}>
+        <span>
+          <strong>{title}</strong>
+          {summary && <span className="line-clamp-2">{summary}</span>}
+        </span>
+        <ChevronRight size={16} />
+      </button>
+      {!!labels.length && (
+        <div className="row-labels">
+          {labels.slice(0, 4).map((n) => (
+            <span key={n}>#{n}</span>
+          ))}
+          {labels.length > 4 && <small>+{labels.length - 4}</small>}
+        </div>
+      )}
+    </div>
   );
 }

@@ -15,7 +15,7 @@ def process(owner, rid, version):
             return
         text, day = row.content, row.record_date.isoformat()
     try:
-        facts = ai.extract(text, day)
+        facts = ai.extract(text, day) if text.strip() else []
     except Exception:
         facts = None
     with Session.begin() as db:
@@ -24,7 +24,11 @@ def process(owner, rid, version):
             return
         row.processing_status = "pending"
         if facts is not None:
-            scope = (Fact.user_id == owner, Fact.record_id == rid)
+            scope = (
+                Fact.media_id.is_(None),
+                Fact.user_id == owner,
+                Fact.record_id == rid,
+            )
             # A user can return a reviewed memory to pending. Keep that
             # decision and any edits when refreshing the original extraction.
             restored = select(Feedback.target).where(
@@ -43,9 +47,11 @@ def process(owner, rid, version):
                 (f.fact_type, f.source_quote)
                 for f in db.scalars(select(Fact).where(*scope))
             }
+            # A reviewer may also have reclassified the same quoted evidence.
+            reviewed_quotes = {quote for _, quote in reviewed}
             for f in facts:
                 key = (f.fact_type, f.source_quote)
-                if key not in reviewed:
+                if key not in reviewed and f.source_quote not in reviewed_quotes:
                     db.add(
                         Fact(
                             provider=config.ai_provider,

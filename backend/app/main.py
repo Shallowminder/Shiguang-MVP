@@ -1,6 +1,6 @@
 import hashlib
 import secrets
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime
 from typing import Annotated, Literal
 
 from argon2 import PasswordHasher
@@ -8,8 +8,8 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, select, func, or_
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select, func, or_, Date, cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 
@@ -25,6 +25,8 @@ from .db import (
     session,
     uid,
 )
+from . import tags, media
+from .db import TagLink, Media
 from .dialogue import respond
 from .processing import process
 from .search import Query, related, retrieve
@@ -135,16 +137,34 @@ def mode():
 
 
 class Entry(BaseModel):
-    content: str = Field(min_length=1, max_length=12000)
+    content: str = Field(max_length=12000, pattern=r"^[^\x00]*$")
     record_date: date
     version: str | None = None
+    event_start: datetime | None = None
+    event_end: datetime | None = None
+    marks: list[tags.Mark] | None = Field(None, max_length=100)
+    body_choices: dict[str, tags.Kind] = Field(default_factory=dict, max_length=100)
+    attachments: list[media.Upload] | None = Field(None, max_length=8)
 
-    @field_validator("content")
-    @classmethod
-    def nonempty(cls, v):
-        if not v.strip() or "\x00" in v:
-            raise ValueError("empty")
-        return v
+    def validate_input(self):
+        if not self.content.strip() and not self.attachments:
+            raise HTTPException(422, "请写下内容或添加附件")
+        if any(x and x.tzinfo for x in (self.event_start, self.event_end)) or (
+            self.event_end
+            and (not self.event_start or self.event_end < self.event_start)
+        ):
+            raise HTTPException(422, "请检查事件起止时间")
+
+
+def enrich(db, row, data):
+    row.markdown = "v1"
+    for key in ("event_start", "event_end"):
+        if key in data.model_fields_set:
+            setattr(row, key, getattr(data, key))
+    if row.event_end and (not row.event_start or row.event_end < row.event_start):
+        raise HTTPException(422, "事件结束时间早于开始时间")
+    tags.assign(db, row, data.marks, data.body_choices)
+    media.attach(db, row, data.attachments)
 
 
 def owned(db, user, rid, lock=False):
@@ -155,10 +175,12 @@ def owned(db, user, rid, lock=False):
     return row
 
 
-def save(db, row, tasks):
+def save(db, row, tasks, extract=True):
     db.add(row)
     db.commit()
-    tasks.add_task(process, row.user_id, row.id, row.version)
+    if extract:
+        tasks.add_task(process, row.user_id, row.id, row.version)
+    tasks.add_task(media.process, row.user_id, row.id, row.version)
     return row
 
 
@@ -168,20 +190,82 @@ class NewEntry(Entry):
 
 @app.post("/records")
 def create(data: NewEntry, db: DB, user: Me, tasks: BackgroundTasks):
+    data.validate_input()
     row = Record(user_id=user.id, content=data.content, record_date=data.record_date)
-    if not data.draft_id:
-        return save(db, row, tasks)
-    # Replaying a lost response must not schedule a second extraction.
-    rid = digest(user.id + ":" + data.draft_id)[:32]
-    row.id = rid
+    if data.draft_id:
+        row.id = digest(user.id + ":" + data.draft_id)[:32]
+        row.draft_digest = digest(data.model_dump_json())
+    db.add(row)
     try:
-        return save(db, row, tasks)
+        db.flush()
     except IntegrityError:
         db.rollback()
-        existing = owned(db, user, rid)
-        if (existing.content, existing.record_date) != (data.content, data.record_date):
+        if not data.draft_id:
+            raise
+        existing = owned(db, user, row.id)
+        if (existing.content, existing.record_date) != (
+            data.content,
+            data.record_date,
+        ) or (existing.draft_digest and existing.draft_digest != row.draft_digest):
             raise HTTPException(409, "此草稿已提交且记录有变化，请先核对我的记录")
         return existing
+    enrich(db, row, data)
+    return save(db, row, tasks)
+
+
+@app.get("/tags")
+def all_tags(db: DB, user: Me):
+    return tags.list_tags(db, user.id)
+
+
+@app.post("/tags")
+def new_tag(data: tags.Label, db: DB, user: Me):
+    tag = tags.ensure(db, user.id, data.kind, data.name)
+    db.commit()
+    return tag
+
+
+@app.patch("/tags/{tid}")
+def update_tag(tid: str, data: tags.Label, db: DB, user: Me):
+    tag = tags.get(db, user.id, tid)
+    tag.kind, tag.name, tag.normalized = data.kind, data.name, tags.norm(data.name)
+    try:
+        db.commit()
+    except IntegrityError:
+        raise HTTPException(409, "同类中已有此标签，请选择合并")
+    return tag
+
+
+@app.delete("/tags/{tid}")
+def delete_tag(tid: str, db: DB, user: Me):
+    db.delete(tags.get(db, user.id, tid))
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/tags/{tid}/merge/{target}")
+def merge_tags(tid: str, target: str, db: DB, user: Me):
+    return tags.merge(db, user.id, tid, target)
+
+
+@app.get("/media-capabilities")
+def capabilities(user: Me):
+    return media.capabilities()
+
+
+@app.get("/media/{mid}")
+def download(mid: str, db: DB, user: Me):
+    m = db.scalar(select(Media).where(Media.user_id == user.id, Media.id == mid))
+    if not m:
+        raise HTTPException(404, "找不到附件")
+    return Response(
+        content=m.payload,
+        media_type=m.mime,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
 
 
 @app.get("/records")
@@ -201,10 +285,19 @@ class Browse(BaseModel):
     end: date | None = None
     offset: int = Field(default=0, ge=0, le=2147483647)
 
-    def scope(self, owner):
+    def scope(self, owner, event_dates=False):
         if "\x00" in self.q or (self.start and self.end and self.start > self.end):
             raise HTTPException(422, "请检查搜索词或日期范围")
         terms = [Record.user_id == owner]
+        if event_dates:
+            begin = cast(Record.event_start, Date)
+            finish = func.coalesce(cast(Record.event_end, Date), begin)
+            terms.append(begin.is_not(None))
+            if self.start:
+                terms.append(finish >= self.start)
+            if self.end:
+                terms.append(begin <= self.end)
+            return terms
         if self.start:
             terms.append(Record.record_date >= self.start)
         if self.end:
@@ -215,13 +308,35 @@ class Browse(BaseModel):
 class ArchiveQuery(Browse):
     day: date | None = None
     calendar: bool = False
+    event_dates: bool = False
+    tag_ids: list[str] = Field(default_factory=list, max_length=20)
+    record_type: Literal["", "text", "audio", "image"] = ""
 
 
 @app.post("/archive")
 def archive(data: ArchiveQuery, db: DB, user: Me):
-    terms = data.scope(user.id)
+    terms = data.scope(user.id, data.event_dates and not data.calendar)
     if data.q.strip():
         terms.append(Record.content.icontains(data.q.strip(), autoescape=True))
+    for tid in data.tag_ids:
+        terms.append(
+            select(TagLink.id)
+            .where(
+                TagLink.record_id == Record.id,
+                TagLink.user_id == user.id,
+                TagLink.tag_id == tid,
+            )
+            .exists()
+        )
+    if data.record_type:
+        files = select(Media.id).where(
+            Media.user_id == user.id, Media.record_id == Record.id
+        )
+        terms.append(
+            ~files.exists()
+            if data.record_type == "text"
+            else files.where(Media.kind == data.record_type).exists()
+        )
     days = {}
     if data.calendar:
         if not data.start or not data.end or (data.end - data.start).days > 31:
@@ -247,7 +362,9 @@ def archive(data: ArchiveQuery, db: DB, user: Me):
 
 
 class MemoryQuery(Browse):
-    status: Literal["pending", "confirmed", "corrected", "rejected"] = "pending"
+    status: Literal["pending", "confirmed", "corrected", "rejected", "ignored"] = (
+        "pending"
+    )
     kind: str = Field(default="", max_length=24, pattern=r"^[a-z_]*$")
     compare: bool = False
 
@@ -293,6 +410,9 @@ def memories(data: MemoryQuery, db: DB, user: Me):
             Fact.fact_content,
             Fact.source_quote,
             Fact.provider,
+            Fact.confidence,
+            Fact.source_kind,
+            Fact.media_id,
             corrected.label("user_corrected"),
         )
         .join(Record, Record.id == Fact.record_id)
@@ -338,6 +458,8 @@ def detail(rid: str, db: DB, user: Me):
         {
             "id": fact.id,
             "provider": fact.provider,
+            "source_kind": fact.source_kind,
+            "media_id": fact.media_id,
             "fact_type": fact.fact_type,
             "fact_content": fact.fact_content,
             "source_quote": fact.source_quote,
@@ -350,6 +472,8 @@ def detail(rid: str, db: DB, user: Me):
     return {
         "record": row,
         "facts": fact_items,
+        "marks": tags.details(db, row),
+        "attachments": media.details(db, row),
         "related": related(db, user.id, rid, facts),
     }
 
@@ -359,18 +483,21 @@ def edit(rid: str, data: Entry, db: DB, user: Me, tasks: BackgroundTasks):
     row = owned(db, user, rid, True)
     if data.version != row.version:
         raise HTTPException(409, "记录已变化，请重新打开后编辑")
-    for table in (Embedding, Fact, Feedback):
+    data.validate_input()
+    replace = (row.content, row.record_date) != (data.content, data.record_date)
+    if replace:
+        media.invalidate(db, row, None)
         db.execute(
-            delete(table).where(table.record_id == rid, table.user_id == user.id)
+            delete(Embedding).where(
+                Embedding.record_id == rid, Embedding.user_id == user.id
+            )
         )
+        row.indexed_model = None
+        row.processing_status = "pending"
     row.content, row.record_date = data.content, data.record_date
-    row.version, row.updated_at, row.processing_status, row.indexed_model = (
-        uid(),
-        now(),
-        "pending",
-        None,
-    )
-    return save(db, row, tasks)
+    row.version, row.updated_at, row.draft_digest = uid(), now(), "edited"
+    enrich(db, row, data)
+    return save(db, row, tasks, replace or row.processing_status == "pending")
 
 
 @app.delete("/records/{rid}")
@@ -383,12 +510,19 @@ def remove(rid: str, db: DB, user: Me):
 @app.post("/records/{rid}/retry")
 def retry(rid: str, db: DB, user: Me, tasks: BackgroundTasks):
     row = owned(db, user, rid, True)
+    for m in db.scalars(
+        select(Media).where(
+            *media.scope(row), Media.status.in_(["failed", "unsupported"])
+        )
+    ):
+        m.status = "pending"
     row.version, row.processing_status = uid(), "pending"
     return save(db, row, tasks)
 
 
 class Review(BaseModel):
-    status: Literal["confirmed", "rejected", "pending"]
+    status: Literal["confirmed", "rejected", "pending", "ignored"]
+    kind: tags.Kind | None = None
     content: str | None = Field(default=None, max_length=300, pattern=r"\S")
     expected_status: str | None = None
     expected_content: str | None = None
@@ -396,7 +530,32 @@ class Review(BaseModel):
 
 @app.patch("/records/{rid}/facts/{fid}")
 def review(rid: str, fid: str, data: Review, db: DB, user: Me):
-    owned(db, user, rid, True)
+    row = owned(db, user, rid, True)
+    f = apply_review(db, user, row, fid, data)
+    db.commit()
+    return f
+
+
+class BatchItem(Review):
+    id: str
+
+
+@app.post("/records/{rid}/confirm")
+def batch(rid: str, items: list[BatchItem], db: DB, user: Me):
+    if not 1 <= len(items) <= 160 or any(
+        x.status != "confirmed" or x.content or x.kind for x in items
+    ):
+        raise HTTPException(422, "请选择待确认记忆")
+    row = owned(db, user, rid, True)
+    for item in items:
+        item.expected_status = "pending"
+        apply_review(db, user, row, item.id, item)
+    db.commit()
+    return {"ok": True}
+
+
+def apply_review(db, user, row, fid, data):
+    rid = row.id
     f = db.scalar(
         select(Fact).where(
             Fact.user_id == user.id, Fact.record_id == rid, Fact.id == fid
@@ -415,16 +574,20 @@ def review(rid: str, fid: str, data: Review, db: DB, user: Me):
         raise HTTPException(422, "输入包含无效字符")
     if data.content is not None:
         f.fact_content = data.content.strip()
+    if data.kind:
+        f.fact_type = data.kind
     f.confirmation_status = data.status
+    tags.sync_fact(db, row, f)
     db.add(
         Feedback(
             user_id=user.id,
             record_id=rid,
             target=fid,
-            action="corrected" if data.content is not None else data.status,
+            action="corrected"
+            if data.content is not None or data.kind
+            else data.status,
         )
     )
-    db.commit()
     return f
 
 

@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { RecordContext } from "./RecordContext";
 import { Sidebar } from "./Sidebar";
 import { Chat } from "./Chat";
 import { Memory } from "./Memory";
@@ -93,15 +94,26 @@ export function Journal({ section = 0 }: { section?: number }) {
     id: string;
     focus?: string;
     editFocus?: boolean;
+    heading?: number;
   }>();
-  function open(id: string, focus?: string, editFocus = false) {
-    select({ id, focus, editFocus });
+  const [lastRead, remember] = useState("");
+  function open(
+    id: string,
+    focus?: string,
+    editFocus = false,
+    heading?: number,
+  ) {
+    remember(id);
+    select({ id, focus, editFocus, heading });
   }
   const [revision, revise] = useState(0);
+  function refreshContext() {
+    revise((n) => n + 1);
+  }
   const request = useRef(0);
   const privacy =
     provider === "mock"
-      ? "本地演示 · Mock 规则提取和回答，记录不会发送给 DeepSeek。"
+      ? "本地演示 · 正文使用模拟规则。附件识别须单独开启。"
       : "保存或重试时，原文和日期将发送至 DeepSeek。提问时将发送问题和检索到的片段。";
   function fail(e: Error) {
     error(e.message);
@@ -180,7 +192,24 @@ export function Journal({ section = 0 }: { section?: number }) {
       open={open}
       privacy={privacy}
     >
-      <main className={section ? "workspace archive" : "workspace home"}>
+      <main
+        className={
+          section
+            ? section === 3
+              ? "workspace archive conversation"
+              : "workspace archive"
+            : "workspace home"
+        }
+      >
+        {section !== 0 && (
+          <RecordContext
+            rows={rows}
+            lastRead={lastRead}
+            choose={remember}
+            revision={revision}
+            open={(id, heading) => open(id, undefined, false, heading)}
+          />
+        )}
         {section === 0 && (
           <Composer
             key={owner}
@@ -191,8 +220,12 @@ export function Journal({ section = 0 }: { section?: number }) {
             }}
           />
         )}
-        {section === 1 && <Archive open={open} revision={revision} />}
-        {section === 2 && <Memory open={open} revision={revision} />}
+        {section === 1 && (
+          <Archive changed={refreshContext} open={open} revision={revision} />
+        )}
+        {section === 2 && (
+          <Memory changed={refreshContext} open={open} revision={revision} />
+        )}
         {section === 3 && <Chat key={revision} open={open} />}
         {section !== 1 && (
           <small className="notice">
@@ -208,11 +241,16 @@ export function Journal({ section = 0 }: { section?: number }) {
         {selected && (
           <Detail
             key={selected.id}
+            owner={owner}
             {...selected}
             close={() => select(undefined)}
             open={open}
-            changed={() => {
-              revise((v) => v + 1);
+            changed={(removed) => {
+              if (removed) {
+                remember("");
+                list((rows) => rows.filter((r) => r.id !== selected.id));
+              }
+              refreshContext();
               refresh();
             }}
           />

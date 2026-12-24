@@ -14,6 +14,8 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    LargeBinary,
+    JSON,
     Integer,
     String,
     Text,
@@ -36,6 +38,10 @@ class Settings(BaseSettings):
     deepseek_model: str = "deepseek-flash"
     embedding_model: str = "BAAI/bge-m3"
     cookie_secure: bool = False
+    media_base_url: str = ""
+    media_api_key: SecretStr = SecretStr("")
+    vision_model: str = ""
+    transcription_model: str = ""
 
 
 config = Settings()
@@ -96,6 +102,11 @@ class Record(Base):
     processing_status = Column(String(20), default="pending", nullable=False)
     version = Column(String(32), default=uid, nullable=False)
     indexed_model = Column(Text)
+    event_start = Column(DateTime)
+    event_end = Column(DateTime)
+    markdown = Column(String(8))
+    draft_digest = Column(String(64))
+    body_bindings = Column(JSON)
     __table_args__ = (
         UniqueConstraint("id", "user_id"),
         Index("ix_timeline", "user_id", "record_date"),
@@ -118,6 +129,8 @@ class Fact(Base):
     source_quote = Column(Text, nullable=False)
     confidence = Column(Float, nullable=False)
     confirmation_status = Column(String(16), nullable=False, default="pending")
+    media_id = Column(String(64), index=True)
+    source_kind = Column(String(12))
     __table_args__ = (ownership(),)
 
 
@@ -147,4 +160,45 @@ class Feedback(Base):
     record_id = Column(String(64), index=True)
     target = Column(String(64), nullable=False)
     action = Column(String(24), nullable=False)
+    __table_args__ = (ownership(),)
+
+
+class Tag(Base):
+    __tablename__ = "tags"
+    user_id = Column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    name = Column(Text, nullable=False)
+    normalized = Column(Text, nullable=False)
+    kind = Column(String(24), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("id", "user_id"),
+        UniqueConstraint("user_id", "normalized", "kind"),
+    )
+
+
+class TagLink(Base):
+    __tablename__ = "record_tags"
+    user_id = Column(String(64), nullable=False)
+    record_id = Column(String(64), nullable=False, index=True)
+    tag_id = Column(String(64), nullable=False, index=True)
+    source = Column(String(16), nullable=False)
+    ref = Column(Text, nullable=False, default="")
+    note = Column(Text)
+    __table_args__ = (
+        ownership(),
+        ForeignKeyConstraint(
+            ["tag_id", "user_id"], ["tags.id", "tags.user_id"], ondelete="CASCADE"
+        ),
+        UniqueConstraint("record_id", "tag_id", "source", "ref"),
+    )
+
+
+class Media(Base):
+    __tablename__ = "record_media"
+    record_id = Column(String(64), nullable=False, index=True)
+    user_id = Column(String(64), nullable=False)
+    kind = Column(String(12), nullable=False)
+    mime = Column(String(64), nullable=False)
+    payload = Column(LargeBinary, nullable=False)
+    transcript = Column(Text, nullable=False, default="")
+    status = Column(String(16), nullable=False, default="stored")
     __table_args__ = (ownership(),)
