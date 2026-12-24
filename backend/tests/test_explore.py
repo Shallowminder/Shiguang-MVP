@@ -147,3 +147,13 @@ def test_discovery_scales_to_a_large_journal(client):
     assert client.post("/explore/discover", json={"node": f"r:{rid}"}).status_code == 200
     assert client.post("/explore/discover", json={}).status_code == 200
     assert time.monotonic() - started < 20
+
+
+def test_materials_names_entries_without_any_connection(client):
+    a = add(client, CODEX_A, "2026-12-20")
+    b = add(client, CODEX_B, "2026-12-22")
+    c = add(client, "清晨五点醒了，窗外有雾。", "2026-12-23")
+    m = client.post("/explore/materials", json={"nodes": [f"r:{a}", f"r:{b}", f"r:{c}"]}).json()
+    assert m["isolated"] == [f"r:{c}"]
+    alone = client.post("/explore/materials", json={"nodes": [f"r:{c}"]}).json()
+    assert alone["isolated"] == []
