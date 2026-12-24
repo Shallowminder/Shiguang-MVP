@@ -129,6 +129,7 @@ export function Discover() {
       {data.items.map((p, i) => {
         const k = pairKey(p);
         const texts = full[k];
+        const more = [p.a, p.b].some((x) => shownText(x, p.evidence.quotes[x.node]) !== x.excerpt || x.excerpt.length >= EXCERPT_MAX);
         return (
           <li key={k} className={`spread ${styles.pair}`} data-pair={k}>
             <div className={`${styles.mark} num`}>
@@ -143,9 +144,11 @@ export function Discover() {
                 {basisLines(p.evidence).join(" · ")}
               </p>
               <div className={styles.pairActions}>
-                <Button size="s" variant="quiet" onClick={() => expand(p)} loading={texts === "loading"} aria-expanded={!!texts && texts !== "loading"}>
-                  {texts && texts !== "loading" ? "收起原文" : "展开原文"}
-                </Button>
+                {more && (
+                  <Button size="s" variant="quiet" onClick={() => expand(p)} loading={texts === "loading"} aria-expanded={!!texts && texts !== "loading"}>
+                    {texts && texts !== "loading" ? "收起原文" : "展开原文"}
+                  </Button>
+                )}
                 <Button size="s" variant="quiet" icon="check" onClick={() => decide(p, "confirmed")} disabled={busy === k}>
                   认可这层联系
                 </Button>
@@ -164,10 +167,20 @@ export function Discover() {
   );
 }
 
+/** Length at which the discovery endpoint cuts an excerpt (backend explore.summary). */
+const EXCERPT_MAX = 120;
+
+/** What a side shows before expanding: the shared sentence when there is one, else the excerpt. */
+function shownText(x: NodeSummary, quote: string | null | undefined): string {
+  return quote && quote.length > 8 ? quote : x.excerpt;
+}
+
 function Side({ x, quote, full }: { x: NodeSummary; quote: string | null | undefined; full?: string }) {
+  const shown = shownText(x, quote);
+  const cut = shown !== x.excerpt || x.excerpt.length >= EXCERPT_MAX;
   return (
     <div className={styles.side}>
-      <p className={styles.sideText}>{full ?? (quote && quote.length > 8 ? quote : x.excerpt)}</p>
+      <p className={styles.sideText}>{full ?? (cut ? `${shown}…` : shown)}</p>
       <span className={`${styles.meta} num`}>
         {md(x.date)} · {x.kind === "idea" ? "点子" : "日记"} ·{" "}
         <Link href={nodeHref(x.node)} className={styles.inlineLink}>
