@@ -232,6 +232,9 @@
   width: 100%;
   text-align: left;
 }
+.pickItem > button > span:first-child {
+  flex-shrink: 0;
+}
 .pickItem > button > span:last-child {
   display: flex;
   flex-direction: column;

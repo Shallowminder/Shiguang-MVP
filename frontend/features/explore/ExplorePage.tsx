@@ -17,11 +17,13 @@ export function ExplorePage() {
   /** replace for edits inside one view; push when moving between views so 返回 works. */
   const go = useCallback(
     (next: Partial<ExploreState>, push = false) => {
-      const url = writeExplore({ ...s, ...next });
+      // Read the live address: debounced fields call this later, after other params changed.
+      const now = readExplore(new URLSearchParams(window.location.search));
+      const url = writeExplore({ ...now, ...next });
       if (push) router.push(url, { scroll: true });
       else router.replace(url, { scroll: false });
     },
-    [s, router],
+    [router],
   );
   const reading = s.ids.length > 0 && !s.pick;
   const tab = s.pick || reading ? "pick" : "found";
