@@ -1,0 +1,123 @@
+.panel {
+  margin-top: 18px;
+  padding: 18px 20px;
+  border-radius: var(--r-l);
+  background: var(--surface-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.panelTitle {
+  margin: 0 0 12px;
+  font: 500 15px/1.6 var(--font-sans);
+  color: var(--ink);
+}
+.k {
+  display: inline-block;
+  margin-right: 10px;
+  font: 400 12.5px/1.7 var(--font-sans);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.sentQ {
+  margin: 0 0 10px;
+  font: 400 15px/1.8 var(--font-serif);
+}
+.sent {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.sent li {
+  padding: 8px 0;
+  box-shadow: inset 0 -1px 0 var(--line);
+  font: 400 14.5px/1.8 var(--font-serif);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.sentText {
+  white-space: pre-wrap;
+}
+.more {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  border-radius: var(--r-s);
+  font: 400 12.5px/1.6 var(--font-sans);
+  color: var(--dawn);
+  cursor: pointer;
+}
+.more:hover {
+  background: var(--fill);
+}
+.privacy {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--fill);
+  font: 400 13px/1.7 var(--font-sans);
+  color: var(--ink-2);
+}
+.err {
+  margin: 10px 0;
+  font: 400 13.5px/1.7 var(--font-sans);
+  color: var(--danger);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+.area {
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: 400 15.5px/1.8 var(--font-serif);
+  color: var(--ink);
+  resize: vertical;
+  transition: box-shadow var(--d-fast);
+}
+.area::placeholder {
+  color: var(--ink-3);
+}
+.area:hover {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.area:focus-visible,
+.area:focus {
+  outline: none;
+  box-shadow: var(--field-focus);
+  border-radius: var(--r-m);
+}
+.label {
+  display: block;
+  margin: 0 0 6px;
+  font: 400 13px/1.6 var(--font-sans);
+  color: var(--ink-3);
+}
+.understand {
+  margin-top: 14px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.saved {
+  margin: 8px 0 0;
+  font: 400 13px/1.7 var(--font-sans);
+  color: var(--ink-2);
+}
+.saved a {
+  color: var(--dawn);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

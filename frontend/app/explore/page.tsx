@@ -1,5 +1,10 @@
-import { Placeholder } from "../../features/placeholder/Placeholder";
+import { Suspense } from "react";
+import { ExplorePage } from "../../features/explore/ExplorePage";
 
 export default function Page() {
-  return <Placeholder title="探索" lede="把几段经历放在一起，看看它们之间的联系。" />;
+  return (
+    <Suspense>
+      <ExplorePage />
+    </Suspense>
+  );
 }
