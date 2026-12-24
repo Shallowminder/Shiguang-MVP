@@ -17,9 +17,7 @@ class Candidate(BaseModel):
         "activity",
         "topic",
         "goal",
-        "time",
         "location",
-        "preference",
     ]
     fact_content: str = Field(min_length=1, max_length=300, pattern=r"\S")
     source_quote: str = Field(min_length=1, max_length=300, pattern=r"\S")
@@ -99,9 +97,7 @@ class Mock:
         rules = {
             "topic": "人工智能|AI|会计|计算机|职业|算法|网球|旅行|读书",
             "emotion": "开心|高兴|快乐|失落|难过|焦虑|兴奋|担心|迷茫",
-            "time": "今天|最近|昨天|周末",
             "activity": "学习|跑步|散步|爬山|游泳|打球",
-            "preference": r"(?:喜欢|热爱|对)[^，。！？\n]{1,26}(?:兴趣|好奇|$)",
         }
         facts = []
         for kind, pattern in rules.items():

@@ -1,13 +1,27 @@
 import re
-from datetime import date, timedelta
+from datetime import date
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select
 
 from . import vectors
+from .context import valid_zone
 from .db import Embedding, Fact, Feedback, Record, config, now
+
+# Old rule output that no longer has value. Hidden while unreviewed, never deleted.
+HIDDEN_KINDS = ("time", "preference")
+
+
+def visible(owner):
+    reviewed = select(Feedback.target).where(Feedback.user_id == owner)
+    return or_(
+        Fact.fact_type.not_in(HIDDEN_KINDS),
+        Fact.confirmation_status != "pending",
+        Fact.id.in_(reviewed),
+    )
 
 
 class Query(BaseModel):
@@ -15,6 +29,13 @@ class Query(BaseModel):
     mode: Literal["hybrid", "keyword", "semantic"] = "hybrid"
     start: date | None = None
     end: date | None = None
+    # The asker's zone decides what "最近" means; China time if not given.
+    timezone: str = "Asia/Shanghai"
+
+    @field_validator("timezone")
+    @classmethod
+    def zone(cls, v):
+        return valid_zone(v)
 
 
 def terms(q):
@@ -111,7 +132,9 @@ def retrieve(db, owner, query):
     scope = [Record.user_id == owner]
     start = query.start
     if not start and "最近" in q:
-        start = (now() + timedelta(hours=8)).date() - timedelta(days=29)
+        start = date.fromordinal(
+            now().astimezone(ZoneInfo(query.timezone)).date().toordinal() - 29
+        )
     if start:
         scope.append(Record.record_date >= start)
     if query.end:

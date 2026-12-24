@@ -1,38 +1,40 @@
-import hashlib
 import secrets
 from datetime import date, timedelta
-from typing import Annotated, Literal
+from typing import Literal
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, select, func, or_
+from sqlalchemy import delete, select, func, or_, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session as DBSession
 
+from . import assist, context, explore, ideas
+from .context import ContextIn, Filters, show
 from .db import (
+    Deleted,
     Embedding,
     Fact,
     Feedback,
+    IdeaSource,
     Login,
     Record,
     User,
     config,
     now,
-    session,
     uid,
 )
+from .deps import DB, Me, cookie, digest, owned
 from .dialogue import respond
 from .processing import process
-from .search import Query, related, retrieve
+from .search import Query, related, retrieve, visible
 
 app = FastAPI(title="拾光", docs_url=None, redoc_url=None)
-DB = Annotated[DBSession, Depends(session)]
+for module in (context, ideas, explore):
+    app.include_router(module.router)
 passwords = PasswordHasher()
-cookie = "slowly_session"
 
 
 @app.middleware("http")
@@ -55,28 +57,6 @@ async def invalid(request, exc):
 class Credentials(BaseModel):
     name: str = Field(min_length=2, max_length=40, pattern=r"^[\p{L}\p{N}_.-]+$")
     password: str = Field(min_length=8, max_length=128)
-
-
-def digest(token):
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-def current(request: Request, db: DB):
-    user = db.scalar(
-        select(User)
-        .join(Login)
-        .where(
-            Login.id == digest(request.cookies.get(cookie, "")), Login.expires > now()
-        )
-    )
-    if not user:
-        raise HTTPException(401, "请先登录")
-    if request.headers.get("x-journal-owner", user.id) != user.id:
-        raise HTTPException(401, "当前账号已变化，请重新打开页面")
-    return user
-
-
-Me = Annotated[User, Depends(current)]
 
 
 def sign_in(user, db, response):
@@ -134,7 +114,7 @@ def mode():
     return {"provider": config.ai_provider}
 
 
-class Entry(BaseModel):
+class Entry(ContextIn):
     content: str = Field(min_length=1, max_length=12000)
     record_date: date
     version: str | None = None
@@ -147,19 +127,11 @@ class Entry(BaseModel):
         return v
 
 
-def owned(db, user, rid, lock=False):
-    stmt = select(Record).where(Record.id == rid, Record.user_id == user.id)
-    row = db.scalar(stmt.with_for_update() if lock else stmt)
-    if not row:
-        raise HTTPException(404, "找不到这条记录")
-    return row
-
-
 def save(db, row, tasks):
     db.add(row)
     db.commit()
     tasks.add_task(process, row.user_id, row.id, row.version)
-    return row
+    return show(db, [row])[0]
 
 
 class NewEntry(Entry):
@@ -169,30 +141,43 @@ class NewEntry(Entry):
 @app.post("/records")
 def create(data: NewEntry, db: DB, user: Me, tasks: BackgroundTasks):
     row = Record(user_id=user.id, content=data.content, record_date=data.record_date)
-    if not data.draft_id:
-        return save(db, row, tasks)
-    # Replaying a lost response must not schedule a second extraction.
-    rid = digest(user.id + ":" + data.draft_id)[:32]
-    row.id = rid
+    if data.draft_id:
+        row.id = digest(user.id + ":" + data.draft_id)[:32]
+    db.add(row)
     try:
-        return save(db, row, tasks)
+        db.flush()
     except IntegrityError:
+        # Replaying a lost response must not schedule a second extraction.
         db.rollback()
-        existing = owned(db, user, rid)
-        if (existing.content, existing.record_date) != (data.content, data.record_date):
+        existing = owned(db, user, row.id)
+        if (existing.content, existing.record_date) != (
+            data.content,
+            data.record_date,
+        ) or not context.same(existing, data, "record_id", db):
             raise HTTPException(409, "此草稿已提交且记录有变化，请先核对我的记录")
-        return existing
+        return show(db, [existing])[0]
+    # After the flush, which waits for a concurrent delete of the same id.
+    if ideas.gone(db, user.id, row.id):
+        raise HTTPException(410, "这条记录已被删除，未重新创建")
+    context.apply(db, row, data, "record_id")
+    context.local_date_matches(row)
+    return save(db, row, tasks)
 
 
 @app.get("/records")
 def timeline(db: DB, user: Me, offset: int = 0):
-    return db.scalars(
-        select(Record)
-        .where(Record.user_id == user.id)
-        .order_by(Record.record_date.desc(), Record.created_at.desc(), Record.id.desc())
-        .offset(max(0, offset))
-        .limit(30)
-    ).all()
+    return show(
+        db,
+        db.scalars(
+            select(Record)
+            .where(Record.user_id == user.id)
+            .order_by(
+                Record.record_date.desc(), Record.created_at.desc(), Record.id.desc()
+            )
+            .offset(max(0, offset))
+            .limit(30)
+        ),
+    )
 
 
 class Browse(BaseModel):
@@ -212,14 +197,14 @@ class Browse(BaseModel):
         return terms
 
 
-class ArchiveQuery(Browse):
+class ArchiveQuery(Browse, Filters):
     day: date | None = None
     calendar: bool = False
 
 
 @app.post("/archive")
 def archive(data: ArchiveQuery, db: DB, user: Me):
-    terms = data.scope(user.id)
+    terms = data.scope(user.id) + data.terms(Record, user.id)
     if data.q.strip():
         terms.append(Record.content.icontains(data.q.strip(), autoescape=True))
     days = {}
@@ -243,7 +228,7 @@ def archive(data: ArchiveQuery, db: DB, user: Me):
         .offset(data.offset)
         .limit(31)
     ).all()
-    return dict(items=rows[:30], more=len(rows) > 30, days=days)
+    return dict(items=show(db, rows[:30]), more=len(rows) > 30, days=days)
 
 
 class MemoryQuery(Browse):
@@ -268,6 +253,7 @@ def memories(data: MemoryQuery, db: DB, user: Me):
     terms.extend(
         [
             Fact.user_id == user.id,
+            visible(user.id),
             Fact.confirmation_status
             == ("confirmed" if data.status == "corrected" else data.status),
         ]
@@ -322,7 +308,7 @@ def detail(rid: str, db: DB, user: Me):
     row = owned(db, user, rid)
     facts = db.scalars(
         select(Fact)
-        .where(Fact.user_id == user.id, Fact.record_id == rid)
+        .where(Fact.user_id == user.id, Fact.record_id == rid, visible(user.id))
         .order_by(Fact.created_at, Fact.id)
     ).all()
     corrected = set(
@@ -348,9 +334,9 @@ def detail(rid: str, db: DB, user: Me):
         for fact in facts
     ]
     return {
-        "record": row,
+        "record": show(db, [row])[0],
         "facts": fact_items,
-        "related": related(db, user.id, rid, facts),
+        "related": show(db, related(db, user.id, rid, facts)),
     }
 
 
@@ -359,23 +345,58 @@ def edit(rid: str, data: Entry, db: DB, user: Me, tasks: BackgroundTasks):
     row = owned(db, user, rid, True)
     if data.version != row.version:
         raise HTTPException(409, "记录已变化，请重新打开后编辑")
-    for table in (Embedding, Fact, Feedback):
+    rewritten = data.content != row.content
+    context.apply(db, row, data, "record_id")
+    row.record_date = data.record_date
+    context.local_date_matches(row)
+    row.version, row.updated_at = uid(), now()
+    assist.forget(db, user.id, record=rid)
+    if rewritten:
+        # Keep every fact whose quote survives the edit; the user's reviews of
+        # those stay too. Unreviewed ones are refreshed by process().
+        scope = (Fact.user_id == user.id, Fact.record_id == rid)
+        kept = [
+            f.id
+            for f in db.scalars(select(Fact).where(*scope))
+            if f.source_quote in data.content
+        ]
+        db.execute(delete(Fact).where(*scope, Fact.id.not_in(kept)))
         db.execute(
-            delete(table).where(table.record_id == rid, table.user_id == user.id)
+            delete(Feedback).where(
+                Feedback.user_id == user.id,
+                Feedback.record_id == rid,
+                Feedback.target.not_in(kept),
+            )
         )
-    row.content, row.record_date = data.content, data.record_date
-    row.version, row.updated_at, row.processing_status, row.indexed_model = (
-        uid(),
-        now(),
-        "pending",
-        None,
-    )
+        db.execute(
+            delete(Embedding).where(
+                Embedding.record_id == rid, Embedding.user_id == user.id
+            )
+        )
+        row.content, row.processing_status, row.indexed_model = (
+            data.content,
+            "pending",
+            None,
+        )
+    elif row.processing_status != "pending":
+        db.commit()
+        return show(db, [row])[0]
+    # A pending run keyed to the old version would stop, so restart it.
     return save(db, row, tasks)
 
 
 @app.delete("/records/{rid}")
 def remove(rid: str, db: DB, user: Me):
-    db.delete(owned(db, user, rid, True))
+    row = owned(db, user, rid, True)
+    # Ideas keep their own text; excerpts of the deleted record are emptied.
+    db.execute(
+        update(IdeaSource)
+        .where(IdeaSource.user_id == user.id, IdeaSource.record_id == rid)
+        .values(record_id=None, quote="")
+    )
+    assist.forget(db, user.id, record=rid)
+    db.add(Deleted(id=rid, user_id=user.id))
+    db.delete(row)
     db.commit()
     return {"ok": True}
 
@@ -384,6 +405,7 @@ def remove(rid: str, db: DB, user: Me):
 def retry(rid: str, db: DB, user: Me, tasks: BackgroundTasks):
     row = owned(db, user, rid, True)
     row.version, row.processing_status = uid(), "pending"
+    assist.forget(db, user.id, record=rid)
     return save(db, row, tasks)
 
 
@@ -416,6 +438,8 @@ def review(rid: str, fid: str, data: Review, db: DB, user: Me):
     if data.content is not None:
         f.fact_content = data.content.strip()
     f.confirmation_status = data.status
+    # Memory dialogue sends confirmed memories, so its saved answers are stale.
+    assist.forget(db, user.id, record=rid)
     db.add(
         Feedback(
             user_id=user.id,

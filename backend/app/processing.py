@@ -2,6 +2,7 @@ from sqlalchemy import delete, select
 
 from . import ai, vectors
 from .db import Embedding, Fact, Feedback, Record, Session, config
+from .search import HIDDEN_KINDS
 
 
 def process(owner, rid, version):
@@ -37,6 +38,7 @@ def process(owner, rid, version):
                     *scope,
                     Fact.confirmation_status == "pending",
                     Fact.id.not_in(restored),
+                    Fact.fact_type.not_in(HIDDEN_KINDS),
                 )
             )
             reviewed = {

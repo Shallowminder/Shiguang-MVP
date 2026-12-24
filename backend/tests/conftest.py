@@ -27,3 +27,14 @@ def client():
         yield c
     with Session.begin() as db:
         db.execute(delete(User).where(User.name == name))
+
+
+@pytest.fixture
+def other(client):
+    """A second account, for isolation checks."""
+    name = client.credentials["name"] + "b"
+    with TestClient(app, headers={"X-Journal": "1"}) as c:
+        assert c.post("/register", json=dict(client.credentials, name=name)).is_success
+        yield c
+    with Session.begin() as db:
+        db.execute(delete(User).where(User.name == name))

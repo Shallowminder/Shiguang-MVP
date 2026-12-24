@@ -1,7 +1,8 @@
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from . import ai, prompts
+from . import ai, assist, prompts
 from .db import Fact, Record, config, uid
 from .search import confirmed_facts, retrieve, terms
 
@@ -17,7 +18,8 @@ class Answer(BaseModel):
     interpretation: str = Field(default="", max_length=600)
 
 
-def respond(db, owner, query):
+def prepare(db, owner, query):
+    """Local retrieval only: what memory dialogue would send for this question."""
     hits = retrieve(db, owner, query)
     items = hits["results"][:6]
     result = dict(
@@ -29,7 +31,7 @@ def respond(db, owner, query):
         provider=config.ai_provider,
     )
     if not items:
-        return result
+        return hits, items, result, {}, []
     all_facts = confirmed_facts(db, owner, [x["id"] for x in items])
     query_terms = terms(query.q)
     facts_by_record = {
@@ -62,10 +64,34 @@ def respond(db, owner, query):
                     w in fact["fact_content"].lower() for w in words
                 )
         sources.append(source)
-    db.rollback()  # release the connection during generation
+    return hits, items, result, facts_by_record, sources
+
+
+def chat_data(query, sources):
+    return {"question": query.q, "sources": sources}
+
+
+def respond(db, owner, query):
+    hits, items, result, facts_by_record, sources = prepare(db, owner, query)
+    if not items:
+        return result
+    query_terms = terms(query.q)
+    data = chat_data(query, sources)
     try:
-        answer = ai.provider().generate(
-            prompts.ANSWER, {"question": query.q, "sources": sources}, Answer
+        if config.ai_provider == "mock":
+            db.rollback()  # release the connection during generation
+            answer = ai.provider().generate(prompts.ANSWER, data, Answer)
+        else:
+            versions = {x["id"]: x["version"] for x in items}
+            answer, reused = assist.generate(
+                db, owner, "chat", prompts.ANSWER, data, Answer, versions, {}
+            )
+            result["reused"] = reused
+    except HTTPException as e:
+        if e.status_code == 409:
+            raise
+        return dict(
+            result, message="回答生成失败，请稍后重试。原始记录不受影响。", failed=True
         )
     except Exception:
         return dict(
