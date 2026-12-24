@@ -107,6 +107,7 @@
   margin: 0;
 }
 .link {
+  white-space: nowrap;
   color: var(--ink-2);
   text-decoration: underline;
   text-decoration-color: var(--line-2);
