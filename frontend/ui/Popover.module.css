@@ -1,0 +1,48 @@
+.anchor {
+  position: relative;
+  display: inline-flex;
+}
+.pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  padding: 16px;
+  border-radius: var(--r-l);
+  background: rgba(14, 13, 17, 0.97);
+  box-shadow: var(--shadow-pop);
+  font: 400 14px/1.6 var(--font-sans);
+  color: var(--ink);
+  transform-origin: top left;
+  animation: pop-in var(--d-base) var(--ease-out);
+}
+:global(html.lite) .pop {
+  background: var(--surface-1);
+}
+.end {
+  left: auto;
+  right: 0;
+  transform-origin: top right;
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+@media (max-width: 720px) {
+  .pop {
+    position: fixed;
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: 72px;
+    width: auto !important;
+    max-width: none;
+    max-height: 70vh;
+    overflow: auto;
+    background: var(--surface-1);
+  }
+}

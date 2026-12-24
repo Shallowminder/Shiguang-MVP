@@ -238,11 +238,16 @@ def usage(db, owner):
         ):
             if name:
                 p = places.setdefault(
-                    name.casefold(), dict(name=name, count=0, last_used=at)
+                    name.casefold(), dict(name=name, count=0, last_used=at, lat=None, lng=None)
                 )
                 p["count"] += 1
                 if at >= p["last_used"]:
-                    p.update(last_used=at, name=name, lat=lat, lng=lng)
+                    p.update(last_used=at, name=name)
+                    # Typing a known place by name must not lose its position.
+                    if lat is not None:
+                        p.update(lat=lat, lng=lng)
+                elif p["lat"] is None:
+                    p.update(lat=lat, lng=lng)
             for e in feelings:
                 item = emotions.setdefault(
                     e["name"].casefold(), dict(name=e["name"], count=0, last_used=at)

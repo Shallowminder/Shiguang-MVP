@@ -1,0 +1,37 @@
+.sentence {
+  margin: 26px 0 0;
+  font: 400 15px/2.1 var(--font-serif);
+  color: var(--ink-3);
+}
+.slot {
+  border: 0;
+  background: none;
+  padding: 0 1px;
+  margin: 0 1px;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+  border-radius: 2px;
+  border-bottom: 1px dotted rgba(236, 222, 200, 0.32);
+  transition:
+    color var(--d-fast),
+    border-color var(--d-fast);
+}
+.slot:hover {
+  color: var(--ink);
+  border-bottom-color: var(--dawn);
+}
+.slot:active {
+  color: var(--dawn);
+}
+.empty {
+  color: var(--ink-3);
+}
+.slot[aria-expanded="true"] {
+  color: var(--dawn);
+  border-bottom: 1px solid var(--dawn);
+}
+.ic {
+  vertical-align: -3px;
+  margin-right: 3px;
+}

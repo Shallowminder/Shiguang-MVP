@@ -1,0 +1,118 @@
+.dp {
+  width: 272px;
+  max-width: 100%;
+  font: 400 14px/1.4 var(--font-sans);
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.head button {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.head button:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+.head button:active {
+  background: var(--fill-active);
+}
+.head button:disabled {
+  color: var(--ink-disabled);
+  background: none;
+  cursor: default;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.week {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  padding: 4px 0;
+}
+.day {
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  position: relative;
+}
+.day:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.day:active {
+  background: var(--fill-active);
+}
+.today::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 3px;
+  height: 3px;
+  margin-left: -1.5px;
+  border-radius: 50%;
+  background: var(--dawn);
+}
+.day[aria-selected="true"] {
+  background: var(--dawn);
+  color: var(--dawn-ink);
+  font-weight: 600;
+}
+.day[aria-selected="true"]::after {
+  background: var(--dawn-ink);
+}
+.day:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--dawn);
+  border-radius: 8px;
+}
+.day:disabled {
+  color: var(--ink-disabled);
+  cursor: default;
+  background: none;
+}
+.timeRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+}
+.time {
+  width: 2.6em;
+  height: 34px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+  text-align: center;
+  font: 400 15px/1 var(--font-sans);
+}
+.time:hover {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.time:focus-visible {
+  box-shadow: var(--field-focus);
+  border-radius: var(--r-s);
+}

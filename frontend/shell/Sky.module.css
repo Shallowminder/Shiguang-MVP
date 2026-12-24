@@ -1,0 +1,40 @@
+.sky {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transition:
+    opacity var(--d-slow) var(--ease-out),
+    transform var(--d-slow) var(--ease-out);
+}
+/* Reading pages: keep a perceptible glow but move it below the text column. */
+.sky[data-dim="1"] {
+  opacity: 0.62;
+  transform: translateY(96px);
+}
+.layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.stars {
+  will-change: transform;
+  animation: drift 300s ease-in-out infinite alternate;
+}
+.sky[data-lite="1"] .stars {
+  animation: none;
+}
+@keyframes drift {
+  to {
+    transform: translate3d(-14px, 4px, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stars {
+    animation: none;
+  }
+  .sky {
+    transition: none;
+  }
+}

@@ -1,0 +1,82 @@
+/* Global element styles and the shared page grid. Component styles live in CSS Modules. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+body {
+  min-height: 100vh;
+  font: 400 17px/1.9 var(--font-serif);
+  -webkit-font-smoothing: antialiased;
+  text-wrap: pretty;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 4px;
+}
+::selection {
+  background: rgba(230, 189, 143, 0.28);
+}
+.num {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.sans {
+  font-family: var(--font-sans);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.hint {
+  font: 400 13px/1.7 var(--font-sans);
+  color: var(--ink-3);
+}
+
+/* Two-column page grid: date/heading gutter on the left, text measure on the right. */
+.spread {
+  display: grid;
+  grid-template-columns: var(--gutter) minmax(0, var(--measure));
+  gap: 0 var(--col-gap);
+}
+.leaf {
+  padding: 150px var(--margin) 200px;
+}
+@media (max-width: 720px) {
+  .spread {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .leaf {
+    padding: 90px var(--margin) 160px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

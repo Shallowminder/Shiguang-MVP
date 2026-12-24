@@ -219,3 +219,12 @@ def test_deleted_record_is_not_revived_by_draft_replay(client):
     assert client.delete("/records/" + row["id"]).is_success
     assert client.post("/records", json=data).status_code == 410
     assert client.get("/records").json() == []
+
+
+def test_place_keeps_its_coordinates_when_reused_without_them(client):
+    here = dict(place_name="滨江步道", place_lat=30.2, place_lng=120.2)
+    base = dict(record_date="2026-12-15")
+    client.post("/records", json=dict(base, content="第一次来。", **here))
+    client.post("/records", json=dict(base, content="又来了。", place_name="滨江步道"))
+    place = client.get("/suggestions").json()["places"][0]
+    assert place["count"] == 2 and (place["lat"], place["lng"]) == (30.2, 120.2)

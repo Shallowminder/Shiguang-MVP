@@ -70,7 +70,7 @@ def test_preview_run_reuse_and_invalidation(client, monkeypatch):
     assert len(fake.calls) == 1 and not r["reused"]
     assert r["quotes"] == [{"node": nodes[0], "date": "2026-12-20", "quote": CODEX_A[:12]}]
     assert r["inferences"][0]["text"] == "假接口推测" and r["dropped"] == 0
-    assert any(t["text"] == "codex" for t in r["evidence"]["terms"])
+    assert any(t["text"] == "Codex" for t in r["evidence"]["terms"])
     again = client.post("/ai/run", json=ask(nodes)).json()
     assert again["reused"] and len(fake.calls) == 1
     assert client.post("/ai/preview", json=ask(nodes)).json()["cached"]

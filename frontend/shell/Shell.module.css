@@ -1,0 +1,201 @@
+/* No z-index here: popovers inside must stack above the scrims and nav, not inside a page-level context. */
+.main {
+  position: relative;
+  outline: none;
+}
+.brandbar {
+  position: fixed;
+  z-index: 20;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 26px var(--margin) 0;
+  pointer-events: none;
+}
+.brandbar > * {
+  pointer-events: auto;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 4px 6px 4px 2px;
+  border-radius: var(--r-s);
+}
+.mark {
+  color: var(--dawn);
+  display: flex;
+}
+.word {
+  font: 600 17px/1 var(--font-serif);
+  letter-spacing: 0.2em;
+}
+.account {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--ink-3);
+  font: 400 13px/1 var(--font-sans);
+  cursor: pointer;
+  transition:
+    background var(--d-fast),
+    color var(--d-fast),
+    transform var(--d-fast);
+}
+.account:hover,
+.account[aria-expanded="true"] {
+  background: var(--fill);
+  color: var(--ink);
+}
+.account:active {
+  transform: scale(0.97);
+}
+.menuWho {
+  margin: 0 0 8px;
+  padding: 0 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.menuWho b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.menu {
+  display: grid;
+  gap: 2px;
+}
+.menu a,
+.menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-2);
+  font: 400 14px/1.4 var(--font-sans);
+  cursor: pointer;
+}
+.menu a:hover,
+.menu button:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.menu button:disabled {
+  color: var(--ink-disabled);
+}
+
+.nav {
+  position: fixed;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  bottom: 26px;
+  display: flex;
+  justify-content: center;
+  gap: 44px;
+  font: 400 14.5px/1 var(--font-serif);
+  letter-spacing: 0.12em;
+  transition: opacity var(--d-slow) var(--ease-out);
+}
+.nav a {
+  position: relative;
+  padding: 8px 2px;
+  color: var(--ink-3);
+  transition: color var(--d-fast);
+}
+.nav a:hover {
+  color: var(--ink);
+}
+.nav a[aria-current="page"] {
+  color: var(--ink);
+}
+.nav a[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  width: 18px;
+  height: 1px;
+  margin-left: -9px;
+  background: var(--dawn);
+}
+:global(body.typing) .nav {
+  opacity: 0.3;
+}
+:global(body.typing) .nav:hover,
+:global(body.typing) .nav:focus-within {
+  opacity: 1;
+}
+/* Reading pages scroll under the nav: a scrim keeps text off it. */
+.scrim {
+  position: fixed;
+  z-index: 15;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 170px;
+  pointer-events: none;
+  /* Opaque from the nav's top edge down, so scrolled text never sits behind the nav labels. */
+  background: linear-gradient(to bottom, rgba(7, 8, 12, 0), rgba(7, 8, 12, 0.9) 42%, #07080c 58%);
+}
+/* Same at the top, behind the logo and account name. */
+.scrimTop {
+  position: fixed;
+  z-index: 15;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 96px;
+  pointer-events: none;
+  background: linear-gradient(to top, rgba(7, 8, 12, 0), rgba(7, 8, 12, 0.9) 45%, #07080c 70%);
+}
+.status {
+  padding: 30vh var(--margin) 0;
+  font: 400 15px/1.7 var(--font-sans);
+  color: var(--ink-2);
+}
+.status button {
+  margin-top: 10px;
+  border: 0;
+  background: var(--fill);
+  color: var(--ink);
+  height: 34px;
+  padding: 0 16px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+}
+@media (max-width: 720px) {
+  .brandbar {
+    padding-top: 16px;
+  }
+  .accountName {
+    display: none;
+  }
+  .account {
+    padding: 0 9px;
+  }
+  .nav {
+    bottom: 14px;
+    gap: 0;
+    justify-content: space-around;
+    font-size: 13.5px;
+    letter-spacing: 0.04em;
+    padding: 0 6px;
+  }
+  .nav a {
+    padding: 10px 4px;
+  }
+  .scrim {
+    height: 130px;
+  }
+}

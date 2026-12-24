@@ -1,0 +1,51 @@
+.cb {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  font: 400 14px/1.5 var(--font-sans);
+  color: var(--ink-2);
+  cursor: pointer;
+  border-radius: var(--r-s);
+}
+.box {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--ink-3);
+  display: grid;
+  place-items: center;
+  color: var(--dawn-ink);
+  transition:
+    transform var(--d-fast) var(--ease-out),
+    background var(--d-fast);
+}
+.cb:hover {
+  color: var(--ink);
+}
+.cb:hover .box {
+  box-shadow: inset 0 0 0 1.5px var(--ink-2);
+}
+.cb:active .box {
+  transform: scale(0.92);
+}
+.cb[aria-checked="true"] .box {
+  background: var(--dawn);
+  box-shadow: none;
+}
+.cb:focus-visible {
+  box-shadow: none;
+}
+.cb:focus-visible .box {
+  box-shadow: inset 0 0 0 1.5px var(--ink-2), var(--focus-ring);
+}
+.cb:disabled {
+  color: var(--ink-disabled);
+  cursor: default;
+}
+.cb:disabled .box {
+  box-shadow: inset 0 0 0 1.5px var(--ink-disabled);
+  background: none;
+}

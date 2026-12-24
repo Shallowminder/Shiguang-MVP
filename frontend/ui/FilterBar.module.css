@@ -1,0 +1,118 @@
+.bar {
+  display: grid;
+  gap: 10px;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-3);
+  padding: 6px 0;
+  box-shadow: inset 0 -1px 0 var(--line-2);
+  transition: box-shadow var(--d-fast);
+}
+.search:hover {
+  box-shadow: inset 0 -1px 0 rgba(236, 222, 200, 0.28);
+}
+.search:focus-within {
+  box-shadow: inset 0 -1px 0 var(--dawn);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: none;
+  color: var(--ink);
+  font: 400 16px/1.5 var(--font-serif);
+}
+.search input:focus-visible {
+  box-shadow: none;
+}
+.search input::placeholder {
+  color: var(--ink-3);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-left: -8px;
+}
+.facet {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--ink-3);
+  font: 400 14px/1 var(--font-sans);
+  cursor: pointer;
+  transition:
+    background var(--d-fast),
+    color var(--d-fast),
+    transform var(--d-fast);
+}
+.facet:hover {
+  color: var(--ink);
+  background: var(--fill);
+}
+.facet:active {
+  transform: scale(0.97);
+}
+.facet[aria-expanded="true"] {
+  color: var(--ink);
+  background: var(--fill-hover);
+}
+.facet[data-on] {
+  color: var(--dawn);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 4px 0 11px;
+  border-radius: var(--r-pill);
+  background: var(--ink);
+  color: var(--bg);
+  font: 500 13px/1 var(--font-sans);
+}
+.chip button {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  opacity: 0.6;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.chip button:hover,
+.chip button:focus-visible {
+  opacity: 1;
+}
+.clear {
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font: 400 13px/1 var(--font-sans);
+  padding: 6px;
+  border-radius: var(--r-s);
+  cursor: pointer;
+}
+.clear:hover {
+  color: var(--ink);
+  background: var(--fill);
+}

@@ -1,4 +1,5 @@
-import { Journal } from "./Journal";
+import { Composer } from "../features/write/Composer";
+
 export default function Page() {
-  return <Journal />;
+  return <Composer />;
 }

@@ -1,0 +1,21 @@
+.line {
+  margin: 8px 0 0;
+  font: 400 14px/1.8 var(--font-sans);
+  color: var(--ink-3);
+}
+.line b {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.line sup {
+  font-size: 10px;
+  margin-left: 1px;
+}
+.ic {
+  vertical-align: -2px;
+  margin-right: 3px;
+  color: var(--ink-2);
+}
+.tags {
+  margin-left: 0.9em;
+}

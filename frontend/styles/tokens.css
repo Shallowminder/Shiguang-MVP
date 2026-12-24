@@ -1,0 +1,49 @@
+/* Design tokens for 拾光 (行星晨曦). Source of truth: docs/DESIGN_SYSTEM.md §2–§6. */
+:root {
+  --bg: #07080c;
+  --surface-1: #0e0d11;
+  --surface-2: #15141a;
+  --ink: #ece6dc;
+  --ink-2: #bdb3a4;
+  --ink-3: #9d9384;
+  --ink-disabled: #5a544b;
+  --line: rgba(236, 222, 200, 0.09);
+  --line-2: rgba(236, 222, 200, 0.16);
+  --fill: rgba(236, 222, 200, 0.05);
+  --fill-hover: rgba(236, 222, 200, 0.09);
+  --fill-active: rgba(236, 222, 200, 0.13);
+  --dawn: #e6bd8f;
+  --dawn-hover: #f0cda5;
+  --dawn-ink: #1a120a;
+  --dawn-fill: rgba(230, 189, 143, 0.12);
+  --danger: #e59a8c;
+  --danger-fill: rgba(229, 154, 140, 0.12);
+  --ok: #a9c9a4;
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--dawn);
+  --field-focus: inset 0 0 0 1px var(--dawn), 0 0 0 3px rgba(230, 189, 143, 0.14);
+
+  --font-sans: "Noto Sans SC Variable", sans-serif;
+  --font-serif: "Noto Serif SC Variable", serif;
+
+  --r-s: 6px;
+  --r-m: 9px;
+  --r-l: 14px;
+  --r-pill: 999px;
+
+  --d-fast: 120ms;
+  --d-base: 200ms;
+  --d-slow: 420ms;
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --margin: clamp(48px, 11vw, 168px);
+  --gutter: clamp(132px, 17vw, 248px);
+  --col-gap: clamp(32px, 4vw, 56px);
+  --measure: 612px;
+  --shadow-pop: 0 0 0 1px var(--line), 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+@media (max-width: 720px) {
+  :root {
+    --margin: 24px;
+  }
+}

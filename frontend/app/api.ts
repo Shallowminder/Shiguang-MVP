@@ -15,6 +15,18 @@ export function today(offset = 0) {
     .slice(0, 10);
 }
 
+/** Error thrown by api(); `status` is the HTTP status, 0 when the network failed. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
+export const LOGIN_PATH = "/login";
+
 let owner = "";
 export function bindAccount(id: string) {
   owner = id;
@@ -40,15 +52,19 @@ export async function api<T = any>(
     });
   } catch (e) {
     if (signal?.aborted) throw e;
-    throw Error("网络连接中断，请检查网络后重试。");
+    throw new ApiError("网络连接中断，请检查网络后重试。", 0);
   }
   const v = await r.json().catch(() => undefined);
   if (!r.ok) {
     if (r.status === 401 && path === "/me") return null as T;
-    if (r.status === 401 && path !== "/login") location.replace("/");
-    throw Error(v?.detail || "暂时无法连接拾光，请稍后重试。");
+    if (r.status === 401 && path !== "/login" && path !== "/register")
+      location.replace(LOGIN_PATH);
+    throw new ApiError(
+      v?.detail || "暂时无法连接拾光，请稍后重试。",
+      r.status,
+    );
   }
-  if (v === undefined) throw Error("未收到完整响应，请重试。");
+  if (v === undefined) throw new ApiError("未收到完整响应，请重试。", r.status);
   if (["/login", "/register", "/logout"].includes(path)) {
     try {
       localStorage.setItem("shiguang.authChanged", String(Date.now()));

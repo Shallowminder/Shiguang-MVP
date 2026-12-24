@@ -1,0 +1,22 @@
+.head {
+  align-items: start;
+}
+.title {
+  margin: 0;
+  text-align: right;
+  font: 500 clamp(26px, 2.4vw, 34px)/1.2 var(--font-serif);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.lede {
+  margin: 6px 0 0;
+  font: 400 14.5px/1.7 var(--font-sans);
+  color: var(--ink-3);
+}
+@media (max-width: 720px) {
+  .title {
+    text-align: left;
+    font-size: 26px;
+    margin-bottom: 4px;
+  }
+}

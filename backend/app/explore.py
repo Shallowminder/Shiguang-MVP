@@ -107,6 +107,14 @@ def shared(a, b):
     return [t for t in found if not any(t != o and t in o for o in found)]
 
 
+def written(item, term):
+    """The term as the user wrote it; matching itself ignores case."""
+    at = item.low.find(term)
+    if at < 0 or len(item.low) != len(item.text):
+        return term
+    return item.text[at : at + len(term)]
+
+
 def strong(terms):
     return len(terms) >= 2 or any(
         len(t) >= (4 if t.isascii() else 3) for t in terms
@@ -229,7 +237,7 @@ class Corpus:
             b=summary(b),
             score=round(score, 3),
             evidence=dict(
-                terms=terms,
+                terms=[written(a, t) for t in terms],
                 tags=tags,
                 memories=memories,
                 similarity=round(sim, 3) if sim else None,
@@ -358,12 +366,13 @@ class Selection(BaseModel):
 
 def common(items, corpus):
     """Facts the selected entries share. No sentences are generated."""
-    terms, tags, memories = {}, {}, {}
+    terms, names, tags, memories = {}, {}, {}, {}
     for i, a in enumerate(items):
         for b in items[i + 1 :]:
             for t in shared(a, b):
                 if not corpus.common(t):
                     terms.setdefault(t, set()).update((a.node, b.node))
+                    names.setdefault(t, written(a, t))
     for x in items:
         for k, name in x.tags.items():
             tags.setdefault(name, set()).add(x.node)
@@ -377,6 +386,7 @@ def common(items, corpus):
             if len(v) > 1
         ][:12]
 
+    terms = {names[t]: nodes for t, nodes in terms.items()}
     return dict(terms=rank(terms), tags=rank(tags), memories=rank(memories))
 
 

@@ -21,11 +21,11 @@ def test_codex_pair_links_with_real_evidence(client):
     found = discover(client, f"r:{a}")
     assert found["message"] == ""
     hit = next(h for h in found["items"] if h["b"]["node"] == f"r:{b}")
-    assert hit["evidence"]["terms"] == ["codex"]
+    assert hit["evidence"]["terms"] == ["Codex"]
     assert hit["evidence"]["quotes"][f"r:{a}"] in CODEX_A
     idea = discover(client, f"i:{i}")["items"]
     pair = next(h for h in idea if h["b"]["node"] == f"r:{b}")
-    assert {"codex", "搭建了一个自动开发工作流"} & set(pair["evidence"]["terms"]) or "工作流" in "".join(pair["evidence"]["terms"])
+    assert {"Codex", "搭建了一个自动开发工作流"} & set(pair["evidence"]["terms"]) or "工作流" in "".join(pair["evidence"]["terms"])
     whole = discover(client)["items"]
     assert any({h["a"]["node"], h["b"]["node"]} == {f"r:{a}", f"r:{b}"} for h in whole)
 
@@ -86,7 +86,7 @@ def test_materials_layers_and_verbatim_questions(client):
     ).json()
     assert [x["node"] for x in m["items"]] == [f"r:{a}", f"r:{b}", f"i:{i}"]
     assert m["items"][1]["content"] == CODEX_B
-    codex = next(t for t in m["common"]["terms"] if t["text"] == "codex")
+    codex = next(t for t in m["common"]["terms"] if t["text"] == "Codex")
     assert len(codex["nodes"]) == 3
     assert m["span"] == {"first": "2026-12-20", "last": m["items"][-1]["date"]}
     texts = [q["text"] for q in m["questions"]]

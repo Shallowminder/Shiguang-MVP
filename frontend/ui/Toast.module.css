@@ -1,0 +1,74 @@
+.stack {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 6px 8px 6px 14px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, 0.5);
+  font: 400 14px/1.5 var(--font-sans);
+  color: var(--ink);
+  animation: up var(--d-base) var(--ease-out);
+}
+.ok .mark {
+  color: var(--ok);
+}
+.error .mark {
+  color: var(--danger);
+}
+.info .mark {
+  color: var(--ink-3);
+}
+.action {
+  border: 0;
+  background: none;
+  color: var(--dawn);
+  font: 500 14px/1 var(--font-sans);
+  padding: 6px 8px;
+  border-radius: var(--r-s);
+  cursor: pointer;
+}
+.action:hover {
+  background: var(--dawn-fill);
+}
+.close {
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.close:hover {
+  color: var(--ink);
+  background: var(--fill);
+}
+@keyframes up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (max-width: 720px) {
+  .stack {
+    bottom: 70px;
+  }
+}

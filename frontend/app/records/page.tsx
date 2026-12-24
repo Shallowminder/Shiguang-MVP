@@ -1,4 +1,10 @@
-import { Journal } from "../Journal";
+import { Suspense } from "react";
+import { RecordsPage } from "../../features/records/RecordsPage";
+
 export default function Page() {
-  return <Journal section={1} />;
+  return (
+    <Suspense>
+      <RecordsPage />
+    </Suspense>
+  );
 }

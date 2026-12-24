@@ -1,0 +1,124 @@
+.page {
+  padding: 22vh var(--margin) 200px;
+}
+.dateblock {
+  text-align: right;
+  padding-top: 4px;
+}
+.day {
+  font: 300 88px/1 var(--font-serif);
+  letter-spacing: -0.02em;
+}
+.month {
+  margin-top: 14px;
+  font: 400 14px/1.6 var(--font-serif);
+  color: var(--ink-2);
+  letter-spacing: 0.14em;
+}
+.time {
+  font: 400 14px/1.6 var(--font-sans);
+  color: var(--ink-3);
+}
+.editor {
+  display: block;
+  width: 100%;
+  min-height: 4em;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 0;
+  font: 400 19px/2 var(--font-serif);
+  color: var(--ink);
+  caret-color: var(--dawn);
+}
+.editor:focus-visible {
+  box-shadow: none;
+}
+.editor::placeholder {
+  color: var(--ink-3);
+}
+.editor:disabled {
+  color: var(--ink-2);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 30px;
+}
+.save {
+  height: 38px;
+  padding: 0 22px;
+  font-family: var(--font-serif);
+  font-size: 15px;
+}
+.status {
+  min-height: 26px;
+  margin-top: 14px;
+  font: 400 13.5px/1.7 var(--font-sans);
+  color: var(--ink-3);
+}
+.status span {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.saved {
+  color: var(--ink-2);
+}
+.saved svg {
+  color: var(--ok);
+}
+.view {
+  color: var(--ink);
+  border-bottom: 1px dotted var(--ink-3);
+  border-radius: 2px;
+}
+.view:hover {
+  border-bottom-color: var(--dawn);
+}
+.error svg {
+  color: var(--danger);
+}
+/* This row can land on the planet's glow when a long draft is scrolled. */
+.actions > :global(.hint) {
+  color: var(--ink-2);
+}
+.clear {
+  margin-left: auto;
+}
+.drafts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+}
+@media (max-width: 720px) {
+  .page {
+    padding: 92px var(--margin) 160px;
+  }
+  .dateblock {
+    text-align: left;
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin-bottom: 22px;
+  }
+  .day {
+    font-size: 44px;
+  }
+  .month {
+    margin: 0;
+  }
+  .editor {
+    font-size: 18px;
+  }
+  .kbd {
+    display: none;
+  }
+}

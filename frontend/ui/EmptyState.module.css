@@ -1,0 +1,17 @@
+.empty {
+  padding: 26px 0;
+  color: var(--ink-3);
+}
+.title {
+  margin: 10px 0 2px;
+  font: 500 17px/1.6 var(--font-serif);
+  color: var(--ink-2);
+}
+.text {
+  margin: 0;
+  font: 400 13.5px/1.7 var(--font-sans);
+  color: var(--ink-3);
+}
+.action {
+  margin-top: 14px;
+}
