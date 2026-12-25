@@ -2,6 +2,7 @@
 
 import io
 import os
+import sys
 import uuid
 import wave
 from pathlib import Path
@@ -44,11 +45,20 @@ def exercise(ctx):
     btn("注册并开始记录").click()
     body = field("记录正文")
     expect(body).to_be_enabled()
-    body.fill("开头中间结尾")
-    body.evaluate("el=>{el.focus();el.setSelectionRange(2,4)}")
-    body.press("Control+b")
-    expect(body).to_have_value("开头**中间**结尾")
-    assert body.evaluate("el=>el.selectionStart===4 && el.selectionEnd===6")
+    shortcuts = ("Control+b", "Meta+b") if sys.platform == "darwin" else ("Control+b",)
+    for shortcut in shortcuts:
+        body.fill("开头中间结尾")
+        body.evaluate("el=>{el.focus();el.setSelectionRange(2,4)}")
+        body.press(shortcut)
+        expect(body).to_have_value("开头**中间**结尾")
+        # Editor.caret restores the selection on the next animation frame.
+        page.wait_for_function(
+            """el => document.activeElement === el &&
+                el.selectionStart === 4 && el.selectionEnd === 6""",
+            arg=body.element_handle(),
+            timeout=2000,
+        )
+        print(f"Verified bold selection: {shortcut}", flush=True)
     body.fill(
         "# 今天的记录\n## 二级\n### 三级\n**晨光** *海风* ~~昨天~~\n\n- 阅读\n- 学习\n\n1. 第一\n\n> 引用\n\n---\n\n```\n#代码\n```\n\n`#行内` [参考](https://example.org/#链接) \\#转义\n\n<img src=x onerror=alert(1)> 今天很开心 #上海 #新灵感"
     )
