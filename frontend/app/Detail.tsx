@@ -69,6 +69,7 @@ export function Detail({
   const [stalled, setStalled] = useState(false);
   const poll = useRef({ startedAt: 0, attempt: 0, pausedAt: 0 });
   const abort = useRef<AbortController | null>(null);
+  const alive = useRef(true);
   const retryGuard = useRef(false);
   const cacheKey = "shiguang.edit." + owner + "." + id;
   const [draftNote, showNote] = useState("");
@@ -203,7 +204,11 @@ export function Detail({
     const controller = new AbortController();
     abort.current?.abort();
     abort.current = controller;
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
     try {
       const result = await api<DetailData>(
         path,
@@ -211,13 +216,13 @@ export function Detail({
         "GET",
         controller.signal,
       );
-      if (seq === request.current) {
+      if (seq === request.current && alive.current) {
         set(result);
         error("");
       }
     } catch (e) {
-      if (seq !== request.current) return;
-      if (controller.signal.aborted) {
+      if (seq !== request.current || !alive.current) return;
+      if (timedOut) {
         setStalled(true);
         error("读取超时，原文仍已保存。可重新查看或重新处理。");
       } else {
@@ -235,7 +240,7 @@ export function Detail({
     load();
   }
   async function retryProcessing() {
-    if (!data || busy || retryGuard.current) return;
+    if (!data || busy || edit || editingFactId || retryGuard.current) return;
     if (
       !confirm(
         "重新处理会重新提取正文与附件信息，可能再次调用模型。确认继续？",
@@ -259,7 +264,13 @@ export function Detail({
     setStalled(false);
     load();
   }, [id]);
-  useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      abort.current?.abort();
+    };
+  }, []);
   useEffect(() => {
     const paused = busy || !!edit || !!editingFactId;
     if (paused) {
@@ -490,7 +501,7 @@ export function Detail({
                       </button>
                       <button
                         className="link"
-                        disabled={!!editingFactId}
+                        disabled={!!edit || !!editingFactId}
                         onClick={retryProcessing}
                       >
                         重新处理
