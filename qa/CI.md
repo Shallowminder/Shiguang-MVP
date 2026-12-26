@@ -11,7 +11,11 @@
 ## 本地复现（隔离 PostgreSQL 16 + pgvector）
 ```sh
 set -e
-cd frontend && npm ci && npm run check && npm run build && cd ..
+cd frontend
+npm ci
+npm run check
+npm run build
+cd ..
 python -m pip install -r backend/requirements.txt
 export DATABASE_URL=postgresql+psycopg://slowly:slowly@127.0.0.1:5432/slowly
 export EMBEDDING_MODEL=off AI_PROVIDER=mock COOKIE_SECURE=false DEEPSEEK_API_KEY=
