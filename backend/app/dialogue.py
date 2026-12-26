@@ -17,7 +17,7 @@ class Answer(BaseModel):
     interpretation: str = Field(default="", max_length=600)
 
 
-def respond(db, owner, query):
+def respond(db, owner, query, grant=None):
     hits = retrieve(db, owner, query)
     items = hits["results"][:6]
     result = dict(
@@ -62,7 +62,7 @@ def respond(db, owner, query):
         sources.append(source)
     db.rollback()  # release the connection during generation
     try:
-        answer = ai.provider().generate(
+        answer = ai.provider(grant, "answer").generate(
             prompts.ANSWER, {"question": query.q, "sources": sources}, Answer
         )
     except Exception:

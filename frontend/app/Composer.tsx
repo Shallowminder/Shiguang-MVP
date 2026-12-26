@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, CloudOff, CalendarDays, Clock3, Save } from "lucide-react";
 import { api, today, type Entry } from "./api";
+import { withConsent } from "./consent";
 
 import { Editor } from "./Editor";
 import { type Extra, hasData, payload, useFiles, forget } from "./entries";
@@ -176,12 +177,29 @@ export function Composer({
     fail("");
     try {
       const { draft_id, content, record_date } = draft;
-      const r = await api<Entry>("/records", {
-        ...(await payload(owner, draft)),
-        draft_id,
-        content,
-        record_date,
-      });
+      const files = draft.attachments || [];
+      const r = await withConsent(
+        {
+          operation: "analyze",
+          attachment_ids: files.map((a) => a.id),
+          attachment_kinds: files.map((a) => a.kind),
+          has_content: !!content.trim(),
+        },
+        content + (files.length ? "\n\n[附件] " + files.map((a) => a.kind).join("、") : ""),
+        async (token) =>
+          api<Entry>(
+            "/records",
+            {
+              ...(await payload(owner, draft)),
+              draft_id,
+              content,
+              record_date,
+            },
+            undefined,
+            undefined,
+            token,
+          ),
+      );
       if (!r?.id || r.content !== content || r.record_date !== record_date)
         throw Error("保存结果尚未确认。");
       try {

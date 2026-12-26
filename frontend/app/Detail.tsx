@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { X, ChevronRight } from "lucide-react";
 import { api, Entry } from "./api";
+import { withConsent } from "./consent";
 import {
   hasPendingProcessing,
   nextPollStep,
@@ -146,15 +147,28 @@ export function Detail({
       return;
     run(async () => {
       const extra = await payload(owner, edit);
-      await api(
-        path,
+      const files = edit.attachments || [];
+      await withConsent(
         {
-          content: edit.content,
-          record_date: edit.record_date,
-          version: edit.version,
-          ...extra,
+          operation: "analyze",
+          attachment_ids: files.map((a) => a.id),
+          attachment_kinds: files.map((a) => a.kind),
+          has_content: !!edit.content.trim(),
         },
-        "PUT",
+        edit.content + (files.length ? "\n\n[附件] " + files.map((a) => a.kind).join("、") : ""),
+        (token) =>
+          api(
+            path,
+            {
+              content: edit.content,
+              record_date: edit.record_date,
+              version: edit.version,
+              ...extra,
+            },
+            "PUT",
+            undefined,
+            token,
+          ),
       );
       discard();
     });
@@ -279,14 +293,23 @@ export function Detail({
     abort.current = null;
     const controller = new AbortController();
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, RETRY_TIMEOUT_MS);
+    // Start the timeout only when the request is actually sent, not while the
+    // consent dialog is open, so the existing 10s guard keeps its meaning.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     wait(true);
     error("");
     try {
-      await api(path + "/retry", {}, "POST", controller.signal);
+      await withConsent(
+        { operation: "reprocess", record_id: id },
+        "本条记录正文与待处理附件",
+        (token) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, RETRY_TIMEOUT_MS);
+          return api(path + "/retry", {}, "POST", controller.signal, token);
+        },
+      );
       if (!alive.current) return;
       poll.current = { startedAt: Date.now(), attempt: 0, pausedAt: 0 };
       setStalled(false);
