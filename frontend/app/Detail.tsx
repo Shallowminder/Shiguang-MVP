@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { X, ChevronRight } from "lucide-react";
 import { api, Entry } from "./api";
+import {
+  hasPendingProcessing,
+  nextPollStep,
+  POLL_BUDGET_MS,
+  REQUEST_TIMEOUT_MS,
+  RETRY_TIMEOUT_MS,
+} from "./polling";
 
 import { Inspector } from "./Inspector";
 import { jumpToHeading } from "./markdown";
@@ -24,6 +31,9 @@ import {
   evidence,
   provenance,
 } from "./MemoryShelf";
+const RETRY_TIMEOUT_WARNING =
+  "重新处理请求超时，后台可能仍在处理，请勿重复提交。原文仍已保存；可关闭弹窗或点击「重新查看」查看状态。";
+
 type DetailData = {
   record: Entry & Extra & { markdown?: string };
   marks: Mark[];
@@ -61,9 +71,16 @@ export function Detail({
   const urls = useFiles(owner, edit?.attachments || data?.attachments || []);
   const pending =
     data?.facts.filter((f) => f.confirmation_status === "pending") || [];
-  const analyzing =
-    data?.record.processing_status === "pending" ||
-    data?.attachments?.some((f) => f.status === "pending");
+  const attachmentPending =
+    data?.attachments?.some((f) => f.status === "pending") || false;
+  const recordPending = data?.record.processing_status === "pending";
+  const analyzing = hasPendingProcessing(data);
+  const [stalled, setStalled] = useState(false);
+  const poll = useRef({ startedAt: 0, attempt: 0, pausedAt: 0 });
+  const abort = useRef<AbortController | null>(null);
+  const alive = useRef(true);
+  const retryGuard = useRef(false);
+  const retryTimedOut = useRef(false);
   const cacheKey = "shiguang.edit." + owner + "." + id;
   const [draftNote, showNote] = useState("");
   function beginEdit() {
@@ -187,29 +204,152 @@ export function Detail({
     requestAnimationFrame(() => jumpToHeading(modal.current, heading));
   }, [data, heading]);
   function leave() {
-    if (busy || uploading) return;
+    if (busy || uploading || retryGuard.current) return;
     if ((edit || editingFactId) && !confirm("放弃尚未保存的修改？")) return;
     if (edit) cancel();
     close();
   }
-  async function load() {
+  async function load(timeoutMs = REQUEST_TIMEOUT_MS) {
     const seq = ++request.current;
-    const result = await api<DetailData>(path);
-    if (seq === request.current) {
-      set(result);
-      error("");
+    const controller = new AbortController();
+    abort.current?.abort();
+    abort.current = controller;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    try {
+      const result = await api<DetailData>(
+        path,
+        undefined,
+        "GET",
+        controller.signal,
+      );
+      if (seq === request.current && alive.current) {
+        set(result);
+        const pendingAfter = hasPendingProcessing(result);
+        if (!pendingAfter) {
+          retryTimedOut.current = false;
+          setStalled(false);
+          error("");
+        } else if (retryTimedOut.current) {
+          error(RETRY_TIMEOUT_WARNING);
+        } else error("");
+      }
+    } catch (e) {
+      if (seq !== request.current || !alive.current) return;
+      if (timedOut) {
+        setStalled(true);
+        if (retryTimedOut.current) error(RETRY_TIMEOUT_WARNING);
+        else
+          error(
+            data
+              ? "读取超时，原文仍已保存。可重新查看或重新处理。"
+              : "读取超时，原文仍已保存。请点击「重新查看」重试。",
+          );
+      } else if (!retryTimedOut.current) {
+        error((e as Error).message);
+      }
+    } finally {
+      clearTimeout(timer);
+      if (abort.current === controller) abort.current = null;
+    }
+  }
+  function refreshView() {
+    if (busy || uploading || edit || editingFactId || retryGuard.current) return;
+    poll.current = { startedAt: Date.now(), attempt: 0, pausedAt: 0 };
+    setStalled(false);
+    load();
+  }
+  async function retryProcessing() {
+    if (!data || busy || uploading || edit || editingFactId || retryGuard.current) return;
+    if (
+      !confirm(
+        retryTimedOut.current
+          ? "上次「重新处理」请求超时，后台可能仍在处理。再次提交可能重复调用模型并重复扣费，确认仍要继续？"
+          : "重新处理会重新提取正文与附件信息，可能再次调用模型。确认继续？",
+      )
+    )
+      return;
+    retryTimedOut.current = false;
+    retryGuard.current = true;
+    request.current++;
+    abort.current?.abort();
+    abort.current = null;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, RETRY_TIMEOUT_MS);
+    wait(true);
+    error("");
+    try {
+      await api(path + "/retry", {}, "POST", controller.signal);
+      if (!alive.current) return;
+      poll.current = { startedAt: Date.now(), attempt: 0, pausedAt: 0 };
+      setStalled(false);
+      changed(false);
+      await load();
+    } catch (e) {
+      if (!alive.current) return;
+      if (timedOut) {
+        retryTimedOut.current = true;
+        error(RETRY_TIMEOUT_WARNING);
+      } else error((e as Error).message);
+    } finally {
+      clearTimeout(timer);
+      if (alive.current) {
+        wait(false);
+        retryGuard.current = false;
+      }
     }
   }
   useEffect(() => {
+    alive.current = true;
     modal.current?.showModal();
-    load().catch((e) => error(e.message));
+    poll.current = { startedAt: Date.now(), attempt: 0, pausedAt: 0 };
+    setStalled(false);
+    load();
   }, [id]);
   useEffect(() => {
-    if (!busy && !edit && !editingFactId && analyzing) {
-      const i = setTimeout(() => load().catch((e) => error(e.message)), 1600);
-      return () => clearTimeout(i);
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      abort.current?.abort();
+    };
+  }, []);
+  useEffect(() => {
+    const paused = busy || !!edit || !!editingFactId;
+    if (paused) {
+      if (!poll.current.pausedAt) poll.current.pausedAt = Date.now();
+      return;
     }
-  }, [data, busy, edit, editingFactId]);
+    if (poll.current.pausedAt) {
+      poll.current.startedAt += Date.now() - poll.current.pausedAt;
+      poll.current.pausedAt = 0;
+    }
+    if (stalled || !analyzing) return;
+    const step = nextPollStep(
+      Date.now() - poll.current.startedAt,
+      poll.current.attempt,
+    );
+    if (!step) {
+      setStalled(true);
+      return;
+    }
+    const i = setTimeout(() => {
+      const remaining = POLL_BUDGET_MS - (Date.now() - poll.current.startedAt);
+      if (remaining <= 0) {
+        setStalled(true);
+        return;
+      }
+      poll.current.attempt += 1;
+      load(Math.min(step.timeout, remaining));
+    }, step.delay);
+    return () => clearTimeout(i);
+  }, [data, busy, edit, editingFactId, analyzing, stalled]);
   async function run(fn: () => Promise<unknown>, remove = false) {
     request.current++;
     wait(true);
@@ -223,8 +363,10 @@ export function Detail({
         discard();
         close();
       } else await load();
+      return true;
     } catch (e) {
       error((e as Error).message);
+      return false;
     } finally {
       wait(false);
     }
@@ -301,9 +443,7 @@ export function Detail({
             <p role="alert">
               {err}{" "}
               {!edit && !editingFactId && (
-                <button onClick={() => load().catch((e) => error(e.message))}>
-                  重新读取
-                </button>
+                <button onClick={refreshView}>重新查看</button>
               )}
             </p>
           )}
@@ -405,25 +545,41 @@ export function Detail({
                   </div>
                   <div className="headline">
                     <h2>记忆线索</h2>
-                    <button
-                      className="link"
-                      disabled={!!editingFactId}
-                      onClick={() => run(() => api(path + "/retry", {}))}
-                    >
-                      重新处理
-                    </button>
+                    <div className="flex gap-3">
+                      <button
+                        className="link"
+                        disabled={uploading || !!edit || !!editingFactId}
+                        onClick={refreshView}
+                      >
+                        重新查看
+                      </button>
+                      <button
+                        className="link"
+                        disabled={uploading || !!edit || !!editingFactId}
+                        onClick={retryProcessing}
+                      >
+                        重新处理
+                      </button>
+                    </div>
                   </div>
                   <p>
-                    {
-                      (
-                        {
-                          pending: "原文已保存，正在整理…",
-                          failed: "信息提取失败，原文已保存，可重新处理。",
-                          partial: "向量生成失败，可按关键词检索或重新处理。",
-                          ready: "请核对以下理解，你可以随时修正。",
-                        } as Record<string, string>
-                      )[r.processing_status]
-                    }
+                    {stalled
+                      ? attachmentPending && !recordPending
+                        ? "原文已保存，附件整理超时，可点击「重新处理」重试。"
+                        : "原文已保存，整理超时，可点击「重新处理」重试。"
+                      : recordPending
+                        ? "原文已保存，正在整理…"
+                        : attachmentPending
+                          ? "原文已保存，附件正在识别…"
+                          : (
+                              {
+                                pending: "原文已保存，正在整理…",
+                                failed: "信息提取失败，原文已保存，可重新处理。",
+                                partial:
+                                  "向量生成失败，可按关键词检索或重新处理。",
+                                ready: "请核对以下理解，你可以随时修正。",
+                              } as Record<string, string>
+                            )[r.processing_status]}
                   </p>
                   {pending.length > 1 && (
                     <button disabled={!!editingFactId} onClick={confirmAll}>
