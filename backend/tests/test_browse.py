@@ -55,14 +55,22 @@ def test_archive_tags_batch(client):
                     "content": r["content"],
                     "record_date": r["record_date"],
                     "version": r["version"],
-                    "marks": d["marks"]
-                    + [{"kind": "topic", "name": "雨天", "source": "manual"}],
+                    "marks": [{"kind": "topic", "name": "雨天", "source": "manual"}],
                 },
             ).status_code
             == 200
         )
+    marks = client.get("/records/" + rids[0]).json()["marks"]
+    assert {"雨天", "散步"} <= {m["name"] for m in marks}
+    assert {m["source"] for m in marks if m["name"] == "雨天"} == {
+        "manual",
+        "markdown",
+    }
     batch = client.post("/archive/tags", json={"ids": rids}).json()["labels"]
     assert set(batch) == set(rids)
+    for rid in rids:
+        detail_names = list(dict.fromkeys(m["name"] for m in client.get("/records/" + rid).json()["marks"]))
+        assert batch[rid] == detail_names
     assert set(batch[rids[0]]) == {"雨天", "散步"}
     assert all(batch[rid] == [] for rid in rids[10:])
     assert client.post("/archive/tags", json={"ids": []}).json() == {"labels": {}}
