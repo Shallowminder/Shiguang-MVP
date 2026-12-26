@@ -187,6 +187,7 @@ def consent_meta(db, user, data: ConsentRequest):
     history: list[dict] = []
     content_text = ""
     scope_text = "仅本次输入"
+    answer_scope = None
     if data.operation == "analyze":
         content_text = data.content or ""
         parts.append("record_date:" + _dig(data.record_date))
@@ -256,8 +257,14 @@ def consent_meta(db, user, data: ConsentRequest):
         parts.append("q:" + _dig(q))
         purposes.add("answer")
         try:
-            top = retrieve(db, user.id, Query(q=q))["results"][:6]
+            hits = retrieve(db, user.id, Query(q=q))
+            top = hits["results"][:6]
             facts = confirmed_facts(db, user.id, [x["id"] for x in top])
+            answer_scope = dict(
+                items=top,
+                facts=facts,
+                flags={k: hits[k] for k in ("degraded", "changes", "earliest")},
+            )
             for x in top:
                 parts.append(f"hist:{x['id']}:{x['version']}:{_dig(x['quote'])}")
                 shown = []
@@ -269,11 +276,13 @@ def consent_meta(db, user, data: ConsentRequest):
                 )
             scope_text = f"最多 {len(top)} 条历史记录片段及其已确认记忆"
         except Exception:
+            answer_scope = None
             scope_text = "历史片段范围暂不可用"
         types += ["当前问题", "历史片段", "已确认记忆"]
     parts.extend("purpose:" + p for p in sorted(purposes))
     descriptor = consent.fingerprint(provider, data.operation, parts)
     return dict(
+        answer_scope=answer_scope,
         required=provider != "mock",
         provider=provider,
         purpose=PURPOSE_TEXT[data.operation],
@@ -299,6 +308,13 @@ def grant_for(request, db, user, scope: ConsentRequest):
     return consent.consume(user.id, request.headers.get("x-external-consent"), meta["descriptor"])
 
 
+def answer_grant(request, db, user, q: str):
+    """Consume the grant and keep the exact history snapshot the user confirmed."""
+    meta = consent_meta(db, user, ConsentRequest(operation="answer", q=q))
+    grant = consent.consume(user.id, request.headers.get("x-external-consent"), meta["descriptor"])
+    return grant, meta["answer_scope"]
+
+
 @app.post("/consent/preview")
 def consent_preview(data: ConsentRequest, db: DB, user: Me):
     meta = consent_meta(db, user, data)
@@ -315,7 +331,7 @@ def consent_preview(data: ConsentRequest, db: DB, user: Me):
 
 @app.post("/consent")
 def consent_issue(data: ConsentGrant, db: DB, user: Me):
-    pending = consent.preview_of(user.id, data.descriptor)
+    pending = consent.take_preview(user.id, data.descriptor)
     if not pending:
         raise HTTPException(409, "发送范围已变化，请重新确认")
     token = consent.issue(
@@ -842,8 +858,8 @@ def search(data: Query, db: DB, user: Me):
 
 @app.post("/chat")
 def chat(data: Query, request: Request, db: DB, user: Me):
-    grant = grant_for(request, db, user, ConsentRequest(operation="answer", q=data.q))
-    return respond(db, user.id, data, grant)
+    grant, snapshot = answer_grant(request, db, user, data.q)
+    return respond(db, user.id, data, grant, snapshot)
 
 
 class Rating(BaseModel):

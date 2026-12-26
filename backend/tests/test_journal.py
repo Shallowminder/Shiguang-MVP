@@ -213,7 +213,7 @@ def test_media_isolation_and_transcript(client, monkeypatch):
 
 
 def test_media_failure_retry(client, monkeypatch, granted):
-    from conftest import consent_scope
+    from tests.conftest import consent_scope
     from pydantic import SecretStr
     pic, audio = file("image"), file("audio")
     monkeypatch.setattr(config, "ai_provider", "deepseek")

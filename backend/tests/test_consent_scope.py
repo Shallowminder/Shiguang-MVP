@@ -15,7 +15,7 @@ from pydantic import SecretStr
 
 from app import ai, consent
 from app.db import config
-from conftest import consent_scope
+from tests.conftest import consent_scope
 
 TEXT = "最近我开始对人工智能产生很大兴趣。今天读书很开心。"
 DAY = "2026-11-18"
@@ -170,7 +170,7 @@ def test_recipient_history_and_account_binding(client, monkeypatch):
 
     # A forged descriptor cannot mint a grant, and grants stay short-lived.
     assert client.post("/consent", json={"descriptor": "0" * 32}).status_code == 409
-    assert consent.preview_of("someone-else", info["descriptor"]) is None
+    assert consent.take_preview("someone-else", info["descriptor"]) is None
     assert consent._TTL <= 300
 
 
@@ -256,4 +256,99 @@ def test_unused_grant_can_be_revoked_and_expires(client, monkeypatch):
     assert seen and seen[-1] is None
     # Grants are short-lived and never reusable.
     assert consent._TTL <= 300
-    assert consent.preview_of("another-account", consent.fingerprint("deepseek", "analyze", [])) is None
+    assert consent.take_preview("another-account", consent.fingerprint("deepseek", "analyze", [])) is None
+
+
+# --- Round 3: one-shot preview lifecycle --------------------------------------
+
+def test_one_preview_issues_exactly_one_token(client, monkeypatch):
+    enable_real(client, monkeypatch)
+    info = preview(client, consent_scope(TEXT, DAY))
+    d = info["descriptor"]
+    # An identical descriptor registered by another account must not consume ours.
+    consent.note_preview("other-account", d, "deepseek", {"analyze"})
+    first = client.post("/consent", json={"descriptor": d})
+    second = client.post("/consent", json={"descriptor": d})
+    assert first.status_code == 200 and second.status_code == 409
+    seen = []
+    monkeypatch.setattr(ai, "provider", lambda grant=None, purpose="analyze": (seen.append(grant), ai.Mock())[1])
+    assert client.post(
+        "/records", json={"content": TEXT, "record_date": DAY},
+        headers={"X-External-Consent": first.json()["token"]},
+    ).status_code == 200
+    assert seen and consent.allows(seen[-1], "analyze")
+
+
+def test_pending_and_grants_are_pruned_and_account_isolated(client, monkeypatch):
+    enable_real(client, monkeypatch)
+    # Expired preview is removed by _prune and cannot issue a token.
+    info = preview(client, consent_scope(TEXT, DAY))
+    owner = client.get("/me").json()["id"]
+    key = (owner, info["descriptor"])
+    assert key in consent._PENDING
+    consent._PENDING[key]["expires"] = 0
+    assert client.post("/consent", json={"descriptor": info["descriptor"]}).status_code == 409
+    assert key not in consent._PENDING
+    # Cross-account previews are keyed separately and cannot be consumed.
+    consent.note_preview("account-b", "d" * 32, "deepseek", {"analyze"})
+    assert consent.take_preview("account-a", "d" * 32) is None
+    assert consent.take_preview("account-b", "d" * 32) is not None
+    # Expired grants are pruned on consume.
+    token = consent.issue(owner, "deepseek", "e" * 32, {"analyze"})
+    consent._GRANTS[token]["expires"] = 0
+    assert consent.consume(owner, token, "e" * 32) is None
+    assert token not in consent._GRANTS
+
+
+def test_concurrent_issuance_consumes_preview_once(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    enable_real(None, monkeypatch)
+    descriptor = "f" * 32
+    consent.note_preview("u", descriptor, "deepseek", {"analyze"})
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        outcomes = list(pool.map(lambda _: consent.take_preview("u", descriptor), range(8)))
+    assert sum(x is not None for x in outcomes) == 1
+
+
+# --- Round 3: history snapshot consistency ------------------------------------
+
+def test_history_change_blocks_external_and_requires_reconfirm(client, monkeypatch):
+    rid = client.post("/records", json={"content": TEXT, "record_date": DAY}).json()["id"]
+    enable_real(client, monkeypatch)
+    seen = []
+    monkeypatch.setattr(ai, "provider", lambda grant=None, purpose="analyze": (seen.append(grant), ai.Mock())[1])
+    info = preview(client, {"operation": "answer", "q": "人工智能"})
+    token = token_for(client, {"operation": "answer", "q": "人工智能"})
+    # History content changes between preview and send: descriptor must differ.
+    assert client.put(f"/records/{rid}", json={
+        "content": TEXT + "新增的一段历史内容。", "record_date": DAY,
+        "version": client.get(f"/records/{rid}").json()["record"]["version"],
+    }).status_code == 200
+    after = preview(client, {"operation": "answer", "q": "人工智能"})
+    assert after["descriptor"] != info["descriptor"]
+    before = len(seen)
+    a = client.post("/chat", json={"q": "人工智能"}, headers={"X-External-Consent": token}).json()
+    assert len(seen) > before and seen[-1] is None
+    assert a["provider"] == "local"
+
+
+def test_confirmed_history_is_not_retrieved_twice(client, monkeypatch):
+    client.post("/records", json={"content": TEXT, "record_date": DAY})
+    enable_real(client, monkeypatch)
+    seen = []
+    monkeypatch.setattr(ai, "provider", lambda grant=None, purpose="analyze": (seen.append(grant), ai.Mock())[1])
+    import app.dialogue as dialogue
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("actual send must use the confirmed snapshot")
+
+    monkeypatch.setattr(dialogue, "retrieve", forbidden)
+    token = token_for(client, {"operation": "answer", "q": "人工智能"})
+    r = client.post("/chat", json={"q": "人工智能"}, headers={"X-External-Consent": token})
+    assert r.status_code == 200 and seen and consent.allows(seen[-1], "answer")
+    # A stale snapshot must never reach the model.
+    monkeypatch.setattr(dialogue, "snapshot_current", lambda *a, **k: False)
+    token2 = token_for(client, {"operation": "answer", "q": "人工智能"})
+    before = len(seen)
+    a = client.post("/chat", json={"q": "人工智能"}, headers={"X-External-Consent": token2}).json()
+    assert len(seen) == before and a["provider"] == "local" and "重新确认" in a["message"]

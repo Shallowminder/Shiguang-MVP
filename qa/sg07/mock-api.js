@@ -243,6 +243,7 @@ http.createServer(async (req, res) => {
     const p0 = pending.get(data.descriptor);
     if (!p0 || p0.owner !== owner || p0.provider !== state.provider || p0.recipient !== recipient() || state.provider === 'mock')
       return send(res, 409, { detail: '发送范围已变化，请重新确认' });
+    pending.delete(data.descriptor); // one preview can issue exactly one token
     const token = 'tk' + crypto.randomBytes(12).toString('hex');
     grants.set(token, { owner, provider: state.provider, descriptor: data.descriptor, recipient: p0.recipient, purposes: p0.purposes, expires: Date.now() + 300000 });
     log(`CONSENT-ISSUE descriptor=${data.descriptor.slice(0, 8)}`);

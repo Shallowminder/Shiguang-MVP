@@ -2,7 +2,7 @@ import json
 
 import httpx2 as http
 from app import ai
-from conftest import consent_scope
+from tests.conftest import consent_scope
 from app.db import config
 from pydantic import SecretStr
 

@@ -17,9 +17,39 @@ class Answer(BaseModel):
     interpretation: str = Field(default="", max_length=600)
 
 
-def respond(db, owner, query, grant=None):
-    hits = retrieve(db, owner, query)
-    items = hits["results"][:6]
+def snapshot_current(db, owner, items, snapshot_facts):
+    """Re-read the DB before generation: confirmed history must be unchanged."""
+    for x in items:
+        row = db.scalar(
+            select(Record).where(Record.user_id == owner, Record.id == x["id"])
+        )
+        if (
+            not row
+            or row.version != x["version"]
+            or row.record_date.isoformat() != x["record_date"]
+            or x["quote"] not in row.content
+        ):
+            return False
+        current = {
+            f["id"]: f["fact_content"]
+            for f in confirmed_facts(db, owner, [x["id"]]).get(x["id"], [])
+        }
+        for f in snapshot_facts.get(x["id"], []):
+            if current.get(f["id"]) != f["fact_content"]:
+                return False
+    return True
+
+
+def respond(db, owner, query, grant=None, confirmed=None):
+    # When a valid grant exists, send exactly the snapshot the user confirmed;
+    # never run a second retrieval that could produce different sources.
+    snapshot = confirmed if consent.allows(grant, "answer") else None
+    if snapshot:
+        hits, items, all_facts = snapshot["flags"], snapshot["items"], snapshot["facts"]
+    else:
+        hits = retrieve(db, owner, query)
+        items = hits["results"][:6]
+        all_facts = confirmed_facts(db, owner, [x["id"] for x in items])
     # "local" means no grant was consumed: the local answerer produced this
     # result, so the same literal-match/citation rules as mock mode apply.
     local = not consent.allows(grant, "answer")
@@ -31,9 +61,15 @@ def respond(db, owner, query, grant=None):
         degraded=hits["degraded"],
         provider=ai.effective_provider(grant, "answer"),
     )
+    if snapshot and not snapshot_current(db, owner, items, all_facts):
+        return dict(
+            result,
+            message="历史片段已变化，请重新确认后再发送。",
+            sources=[],
+            provider="local",
+        )
     if not items:
         return result
-    all_facts = confirmed_facts(db, owner, [x["id"] for x in items])
     query_terms = terms(query.q)
     facts_by_record = {
         rid: [
