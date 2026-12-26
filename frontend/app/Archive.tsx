@@ -1,5 +1,5 @@
 import { TagLibrary } from "./TagLibrary";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CalendarDays,
   ChevronLeft,
@@ -8,7 +8,6 @@ import {
   Plus,
 } from "lucide-react";
 import { excerpt } from "./markdown";
-import { type Mark } from "./entries";
 import Link from "next/link";
 import { api, today, type Entry } from "./api";
 import { DateRange, FilterText, useBrowse } from "./Browse";
@@ -64,6 +63,35 @@ export function Archive({
     revision,
     30,
   );
+  const [labels, setLabels] = useState<Record<string, string[]>>({});
+  const [tagError, setTagError] = useState("");
+  const [tagRetry, retryTags] = useState(0);
+  const idsKey = items.map((r) => r.id).join(",");
+  useEffect(() => {
+    const c = new AbortController();
+    if (!idsKey) {
+      setLabels({});
+      setTagError("");
+      return;
+    }
+    api<{ labels: Record<string, string[]> }>(
+      "/archive/tags",
+      { ids: idsKey.split(",") },
+      "POST",
+      c.signal,
+    )
+      .then((data) => {
+        if (c.signal.aborted) return;
+        setLabels(data.labels || {});
+        setTagError("");
+      })
+      .catch((e) => {
+        if (c.signal.aborted) return;
+        setLabels({});
+        setTagError((e as Error).message);
+      });
+    return () => c.abort();
+  }, [idsKey, revision, tagRetry]);
   return (
     <>
       <div className="page-title">
@@ -181,11 +209,18 @@ export function Archive({
               : "写下的第一条记录，会出现在这里。"}
           </p>
         ))}
+      {tagError && (
+        <p role="alert">
+          标签加载失败：{tagError}{" "}
+          <button onClick={() => retryTags((n) => n + 1)}>重试标签</button>
+        </p>
+      )}
       <div className="timeline">
         {items.map((r) => (
           <RecordRow
             key={r.id + "." + r.version + "." + revision}
             record={r}
+            labels={labels[r.id] || []}
             open={open}
           />
         ))}
@@ -195,39 +230,19 @@ export function Archive({
   );
 }
 
-// /archive returns the original text but no tag associations. Load these only
-// for visible rows, using the same account-scoped detail route as the reader.
+// Labels arrive in one account-scoped batch for the visible rows.
 function RecordRow({
   record: r,
+  labels,
   open,
 }: {
   record: Entry;
+  labels: string[];
   open: (id: string) => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [labels, set] = useState<string[]>([]);
   const { title, summary } = excerpt(r.content);
-  useEffect(() => {
-    const c = new AbortController();
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return;
-      observer.disconnect();
-      api<{ marks: Mark[] }>("/records/" + r.id, undefined, "GET", c.signal)
-        .then(({ marks }) => {
-          if (!c.signal.aborted) set([...new Set(marks.map((m) => m.name))]);
-        })
-        .catch(() => {
-          /* Optional summary. Opening the entry retries the detail request. */
-        });
-    });
-    if (ref.current) observer.observe(ref.current);
-    return () => {
-      observer.disconnect();
-      c.abort();
-    };
-  }, [r.id]);
   return (
-    <div className="record-row" ref={ref}>
+    <div className="record-row">
       <div className="row-meta">
         <time dateTime={r.record_date}>
           {r.record_date === today() ? "今天 · " : ""}
