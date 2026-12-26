@@ -31,6 +31,9 @@ import {
   evidence,
   provenance,
 } from "./MemoryShelf";
+const RETRY_TIMEOUT_WARNING =
+  "重新处理请求超时，后台可能仍在处理，请勿重复提交。原文仍已保存；可关闭弹窗或点击「重新查看」查看状态。";
+
 type DetailData = {
   record: Entry & Extra & { markdown?: string };
   marks: Mark[];
@@ -77,6 +80,7 @@ export function Detail({
   const abort = useRef<AbortController | null>(null);
   const alive = useRef(true);
   const retryGuard = useRef(false);
+  const retryTimedOut = useRef(false);
   const cacheKey = "shiguang.edit." + owner + "." + id;
   const [draftNote, showNote] = useState("");
   function beginEdit() {
@@ -224,19 +228,27 @@ export function Detail({
       );
       if (seq === request.current && alive.current) {
         set(result);
-        error("");
-        if (!hasPendingProcessing(result)) setStalled(false);
+        const pendingAfter = hasPendingProcessing(result);
+        if (!pendingAfter) {
+          retryTimedOut.current = false;
+          setStalled(false);
+          error("");
+        } else if (retryTimedOut.current) {
+          error(RETRY_TIMEOUT_WARNING);
+        } else error("");
       }
     } catch (e) {
       if (seq !== request.current || !alive.current) return;
       if (timedOut) {
         setStalled(true);
-        error(
-          data
-            ? "读取超时，原文仍已保存。可重新查看或重新处理。"
-            : "读取超时，原文仍已保存。请点击「重新查看」重试。",
-        );
-      } else {
+        if (retryTimedOut.current) error(RETRY_TIMEOUT_WARNING);
+        else
+          error(
+            data
+              ? "读取超时，原文仍已保存。可重新查看或重新处理。"
+              : "读取超时，原文仍已保存。请点击「重新查看」重试。",
+          );
+      } else if (!retryTimedOut.current) {
         error((e as Error).message);
       }
     } finally {
@@ -254,10 +266,13 @@ export function Detail({
     if (!data || busy || uploading || edit || editingFactId || retryGuard.current) return;
     if (
       !confirm(
-        "重新处理会重新提取正文与附件信息，可能再次调用模型。确认继续？",
+        retryTimedOut.current
+          ? "上次「重新处理」请求超时，后台可能仍在处理。再次提交可能重复调用模型并重复扣费，确认仍要继续？"
+          : "重新处理会重新提取正文与附件信息，可能再次调用模型。确认继续？",
       )
     )
       return;
+    retryTimedOut.current = false;
     retryGuard.current = true;
     request.current++;
     abort.current?.abort();
@@ -280,9 +295,8 @@ export function Detail({
     } catch (e) {
       if (!alive.current) return;
       if (timedOut) {
-        error(
-          "重新处理请求超时，后台可能仍在处理。原文仍已保存，请勿重复提交；可关闭弹窗或点击「重新查看」查看状态。",
-        );
+        retryTimedOut.current = true;
+        error(RETRY_TIMEOUT_WARNING);
       } else error((e as Error).message);
     } finally {
       clearTimeout(timer);

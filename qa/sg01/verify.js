@@ -6,6 +6,7 @@ const OUT = process.env.SG01_OUT || '/tmp/sg01-tools';
 fs.mkdirSync(OUT, { recursive: true });
 const PW = process.env.SG01_PLAYWRIGHT || '/tmp/sg01-tools/node_modules/playwright-core';
 const { chromium } = require(PW);
+const { finish } = require('./check-results');
 
 const BASE = 'http://127.0.0.1:3000';
 const CTRL = 'http://127.0.0.1:8000/__control';
@@ -526,10 +527,54 @@ async function main() {
           getAfterExtra8s: after.getCount, stalledShown: text.includes('整理超时') });
       await page.close();
     }
+
+    // S. Round 5: /retry timeout warning persists while pending, clears on ready
+    await control({ detailMode: 'persistent-pending', pendingKind: 'record', retryMode: 'hang' });
+    {
+      const page = await browser.newPage();
+      await openDetail(page);
+      await page.waitForTimeout(1500);
+      page.once('dialog', (d) => d.accept());
+      await page.getByRole('button', { name: '重新处理', exact: true }).click();
+      await page.locator('dialog.entry-detail [role=alert]')
+        .filter({ hasText: '重新处理请求超时' }).waitFor({ timeout: 13000 });
+      const afterTimeout = await snapshot();
+      // No user action: wait for automatic polling GETs while record stays pending.
+      await page.waitForTimeout(12000);
+      const afterAuto = await snapshot();
+      const alertText = await page.locator('dialog.entry-detail [role=alert]').innerText();
+      const alertCount = await page.locator('dialog.entry-detail [role=alert]').count();
+      // Manual retry again must warn about duplicate call risk; cancel -> no extra POST.
+      const confirmTexts = [];
+      page.on('dialog', (d) => { confirmTexts.push(d.message()); d.dismiss(); });
+      await page.getByRole('button', { name: '重新处理', exact: true }).click();
+      await page.waitForTimeout(400);
+      const afterSecondCancel = await snapshot();
+      // Backend finishes on its own -> automatic polling clears the warning.
+      await complete();
+      await page.locator('dialog.entry-detail').getByText('请核对以下理解').waitFor({ timeout: 12000 });
+      const readyText = await page.locator('dialog.entry-detail').innerText();
+      const readyAlertCount = await page.locator('dialog.entry-detail [role=alert]').count();
+      const finalSnap = await snapshot();
+      record('retry-timeout-warning-persists-until-ready',
+        afterTimeout.retryCount === 1 && afterAuto.getCount > afterTimeout.getCount &&
+          afterAuto.retryCount === 1 && alertCount === 1 &&
+          alertText.includes('后台可能仍在处理') && alertText.includes('请勿重复提交') &&
+          confirmTexts.length === 1 && confirmTexts[0].includes('重复调用模型') &&
+          afterSecondCancel.retryCount === 1 &&
+          readyText.includes('请核对以下理解') && !readyText.includes('请勿重复提交') &&
+          readyAlertCount === 0 && finalSnap.retryCount === 1,
+        { getAfterTimeout: afterTimeout.getCount, getAfterAutoPoll: afterAuto.getCount,
+          retryCountAfterAutoPoll: afterAuto.retryCount, warningWhilePending: alertText.includes('请勿重复提交'),
+          alertCountWhilePending: alertCount, secondConfirm: confirmTexts[0] || '',
+          retryCountAfterSecondCancel: afterSecondCancel.retryCount,
+          readyShown: readyText.includes('请核对以下理解'), alertCountAfterReady: readyAlertCount,
+          finalRetryCount: finalSnap.retryCount });
+      await page.close();
+    }
   } finally {
     await browser.close();
-    fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results, null, 2));
-    fs.writeFileSync(path.join(OUT, 'browser-logs.json'), JSON.stringify(browserLogs, null, 2));
+    finish(results, browserLogs, OUT);
   }
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => { console.error(e); process.exitCode = 1; });
