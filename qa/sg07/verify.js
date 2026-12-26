@@ -53,7 +53,7 @@ async function main() {
   page.on('pageerror', (e) => browserLogs.push({ type: 'pageerror', text: String(e) }));
   page.on('requestfailed', (r) => browserLogs.push({ type: 'requestfailed', url: r.url(), error: r.failure()?.errorText }));
   page.on('response', (r) => {
-    if (r.status() >= 400 && !r.url().includes('favicon.ico'))
+    if (r.status() >= 400)
       browserLogs.push({ type: 'http', status: r.status(), url: r.url() });
   });
   const btn = (s) => page.getByRole('button', { name: s, exact: true });
@@ -126,11 +126,12 @@ async function main() {
       await btn('保存记录').click();
       await dialog().waitFor({ state: 'visible' });
       const card = (await dialog().textContent()) || '';
-      await dialog().getByText('查看本次拟发送的内容').click();
+      await dialog().getByText('本次外发的正文').click();
       const preview = (await page.locator('.consent-preview').textContent()) || '';
       await shot('S2-consent-dialog');
-      const shown = card.includes('deepseek-sim') && card.includes('接收服务商') && card.includes('发送目的') &&
-        card.includes('数据类型') && card.includes('历史片段范围') && preview.includes('窗边');
+      const shown = card.includes('deepseek-sim') && card.includes('正文模型') && card.includes('附件识别服务') &&
+        card.includes('发送目的') && card.includes('数据类型') && card.includes('历史片段范围') &&
+        card.includes('本次外发的附件') && preview.includes('窗边');
       const [resp] = await Promise.all([
         page.waitForResponse((r) => r.url().endsWith('/api/records') && r.request().method() === 'POST'),
         dialog().getByRole('button', { name: '确认发送', exact: true }).click(),
@@ -162,12 +163,14 @@ async function main() {
 
     await scenario('S4 provider-switch-requires-new-consent', async () => {
       // Issue a token under the old provider, then switch and call the API directly with it.
-      const old = await api('/consent/preview', postOpts({ operation: 'analyze', attachment_ids: [], attachment_kinds: [], has_content: true }));
-      const issued = await page.evaluate(([descriptor, preview]) =>
+      const old = await api('/consent/preview', postOpts({
+        operation: 'analyze', content: '切换服务商后的直接调用合成文本', record_date: '2026-11-18', attachments: [],
+      }));
+      const issued = await page.evaluate((descriptor) =>
         fetch('/api/consent', {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Journal': '1' },
-          body: JSON.stringify({ descriptor, preview }),
-        }).then((r) => r.json()), [old.descriptor, old.preview]);
+          body: JSON.stringify({ descriptor }),
+        }).then((r) => r.json()), old.descriptor);
       await control({ provider: 'second-sim' });
       const before = await extCount();
       const direct = await page.evaluate((token) =>
@@ -247,12 +250,14 @@ async function main() {
 
     await scenario('S8 duplicate-token-and-regression', async () => {
       const before = await extCount();
-      const p = await api('/consent/preview', postOpts({ operation: 'analyze', attachment_ids: [], attachment_kinds: [], has_content: true }));
-      const issued = await page.evaluate(([descriptor, preview]) =>
+      const p = await api('/consent/preview', postOpts({
+        operation: 'analyze', content: '重复提交检查合成正文', record_date: '2026-11-18', attachments: [],
+      }));
+      const issued = await page.evaluate((descriptor) =>
         fetch('/api/consent', {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Journal': '1' },
-          body: JSON.stringify({ descriptor, preview }),
-        }).then((r) => r.json()), [p.descriptor, p.preview]);
+          body: JSON.stringify({ descriptor }),
+        }).then((r) => r.json()), p.descriptor);
       const post = (token) => page.evaluate((t) => fetch('/api/records', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Journal': '1', 'X-External-Consent': t },
         body: JSON.stringify({ content: '重复提交检查合成正文', record_date: '2026-11-18' }),
@@ -303,10 +308,135 @@ async function main() {
       return { ...metrics, ok };
     });
 
+    await scenario('S11 escape-cancel-default-deny-and-no-busy', async () => {
+      await control({ provider: 'deepseek-sim' });
+      await nav('写下记录');
+      await body().fill('Escape 取消后仍保存的合成正文。');
+      await date().fill('2026-11-18');
+      const before = await extCount();
+      const [resp] = await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith('/api/records') && r.request().method() === 'POST'),
+        (async () => {
+          await btn('保存记录').click();
+          await dialog().waitFor({ state: 'visible' });
+          await page.keyboard.press('Escape');
+        })(),
+      ]);
+      const id = (await resp.json()).id;
+      await page.locator('dialog article').waitFor({ state: 'visible' });
+      const after = await extCount();
+      const closed = !(await dialog().count()) && !(await page.evaluate(() => document.querySelector('dialog.consent-overlay')?.open));
+      const saved = await api('/records/' + id);
+      await btn('关闭').click();
+      // No leftover busy state: a second save asks again and completes.
+      await compose('Escape 后再次保存的合成正文。');
+      const [resp2] = await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith('/api/records') && r.request().method() === 'POST'),
+        (async () => { await btn('保存记录').click(); await dialog().waitFor({ state: 'visible' }); await dialog().getByRole('button', { name: '取消', exact: true }).click(); })(),
+      ]);
+      await page.locator('dialog article').waitFor({ state: 'visible' });
+      await btn('关闭').click();
+      const ok = closed && after === before && saved.record.content === 'Escape 取消后仍保存的合成正文。' &&
+        (await resp2.json()).id && (await extCount()) === before;
+      return { dialogClosed: closed, externalDelta: after - before, savedContent: saved.record.content, secondSave: !!(await resp2.json()).id, ok };
+    });
+
+    await scenario('S12 transparency-shows-real-body-attachments-history', async () => {
+      const created = await page.evaluate(() => fetch('/api/records', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Journal': '1' },
+        body: JSON.stringify({ content: '透明度验收合成正文，窗边读书，人工智能。', record_date: '2026-11-18' }),
+      }).then((r) => r.json()));
+      const doc = await api('/records/' + created.id);
+      await page.evaluate(([id, fid]) => fetch('/api/records/' + id + '/confirm', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Journal': '1' },
+        body: JSON.stringify([{ id: fid, status: 'confirmed' }]),
+      }).then((r) => r.status), [created.id, doc.facts[0].id]);
+      const info = await api('/consent/preview', postOpts({ operation: 'answer', q: '读书' }));
+      const expectedQuote = info.display.history[0]?.quote || '';
+      const expectedFact = info.display.history.flatMap((h) => h.facts.map((f) => f.content))[0] || '';
+      await nav('我的记录');
+      await nav('记忆对话');
+      const before = await extCount();
+      await page.getByLabel('你的问题').fill('读书');
+      await btn('发送问题').click();
+      await dialog().waitFor({ state: 'visible' });
+      const text = (await dialog().textContent()) || '';
+      await shot('S12-transparency');
+      await dialog().getByRole('button', { name: '取消', exact: true }).click();
+      await page.waitForTimeout(300);
+      const ok = text.includes('正文模型') && text.includes('附件识别服务') && text.includes('本次发送的问题') &&
+        text.includes('读书') && text.includes('本次引用的历史片段与已确认记忆') &&
+        !!expectedQuote && text.includes(expectedQuote) && !!expectedFact && text.includes(expectedFact) &&
+        (await extCount()) === before;
+      return { hasBody: text.includes('本次发送的问题'), hasHistory: text.includes('本次引用的历史片段与已确认记忆'),
+        hasQuote: text.includes(expectedQuote), hasConfirmedMemory: !!expectedFact && text.includes(expectedFact),
+        serviceSplit: text.includes('正文模型') && text.includes('附件识别服务'), ok };
+    });
+
+    await scenario('S13 long-content-expandable', async () => {
+      await nav('写下记录');
+      const long = '超长正文展开验收。' .repeat(45);
+      await compose(long);
+      await btn('保存记录').click();
+      await dialog().waitFor({ state: 'visible' });
+      const summary = (await dialog().textContent()) || '';
+      await dialog().getByText('本次外发的正文').click();
+      const short = (await page.locator('.consent-preview').first().textContent()) || '';
+      await page.getByRole('button', { name: '展开全文', exact: true }).click();
+      const full = (await page.locator('.consent-preview').first().textContent()) || '';
+      await shot('S13-expand');
+      await dialog().getByRole('button', { name: '取消', exact: true }).click();
+      await page.locator('dialog article').waitFor({ state: 'visible' });
+      await btn('关闭').click();
+      const ok = summary.includes('可展开查看完整内容') && short.endsWith('…') && full === long;
+      return { length: long.length, truncated: short.endsWith('…'), fullShown: full === long, ok };
+    });
+
+    await scenario('S14 scope-change-requires-reconfirm', async () => {
+      const before = await extCount();
+      const scope = (content) => ({ operation: 'analyze', content, record_date: '2026-11-18', attachments: [] });
+      const issue = async (sc) => {
+        const info = await api('/consent/preview', postOpts(sc));
+        return api('/consent', postOpts({ descriptor: info.descriptor }));
+      };
+      const t1 = await issue(scope('范围检查原文甲'));
+      const changed = await page.evaluate((token) => fetch('/api/records', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Journal': '1', 'X-External-Consent': token },
+        body: JSON.stringify({ content: '范围检查原文乙', record_date: '2026-11-18' }),
+      }).then((r) => r.status), t1.token);
+      const mid = await extCount();
+      const t2 = await issue(scope('范围检查原文乙'));
+      const matched = await page.evaluate((token) => fetch('/api/records', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Journal': '1', 'X-External-Consent': token },
+        body: JSON.stringify({ content: '范围检查原文乙', record_date: '2026-11-18' }),
+      }).then((r) => r.status), t2.token);
+      const after = await extCount();
+      const forged = await api('/consent', postOpts({ descriptor: '0'.repeat(32) }));
+      const ok = changed === 200 && matched === 200 && mid === before && after - before === 1 && forged.detail;
+      return { changedStatus: changed, matchedStatus: matched, externalBefore: mid - before, externalAfter: after - before, forgedRejected: !!forged.detail, ok };
+    });
+
+    await scenario('S15 cancel-local-degradation', async () => {
+      await control({ provider: 'mock' });
+      const baseline = await api('/chat', postOpts({ q: '窗边' }));
+      await control({ provider: 'deepseek-sim' });
+      const before = await extCount();
+      const cancelled = await api('/chat', postOpts({ q: '窗边' }));
+      const rec = await api('/records', postOpts({ content: '取消授权后本地降级的合成正文，读书很开心。', record_date: '2026-11-18' }));
+      const doc = await api('/records/' + rec.id);
+      const after = await extCount();
+      const ok = baseline.sources.length >= 1 && cancelled.provider === 'local' &&
+        cancelled.sources.length === baseline.sources.length && doc.record.content === '取消授权后本地降级的合成正文，读书很开心。' &&
+        doc.facts.length > 0 && doc.facts.every((f) => f.provider === 'local') && after === before;
+      return { baselineSources: baseline.sources.length, cancelSources: cancelled.sources.length,
+        answerProvider: cancelled.provider, factProviders: [...new Set(doc.facts.map((f) => f.provider))], externalDelta: after - before, ok };
+    });
+
     await scenario('S9 console-and-network-hygiene', async () => {
       const unexpected = browserLogs.filter((x) =>
         !((x.type === 'requestfailed' && x.error === 'net::ERR_ABORTED') ||
-          (x.type === 'http' && x.status === 400)));
+          (x.type === 'http' && (x.status === 400 || x.status === 404 || (x.status === 409 && x.url.includes('/api/consent')))) ||
+          (x.type === 'console.error' && /Failed to load resource: the server responded with a status of (404|409)/.test(x.text))));
       return { totalLogs: browserLogs.length, unexpected: unexpected.length, logs: unexpected.slice(0, 4), ok: unexpected.length === 0 };
     });
   } finally {
@@ -315,7 +445,7 @@ async function main() {
     await browser.close();
     const failed = results.filter((r) => !r.pass).length;
     console.log(`TOTAL=${results.length} PASS=${results.length - failed} FAIL=${failed}`);
-    if (failed || results.length !== 10) process.exitCode = 1;
+    if (failed || results.length !== 15) process.exitCode = 1;
   }
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });

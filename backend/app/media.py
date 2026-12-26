@@ -202,7 +202,7 @@ class Observation(ai.Extraction):
 
 def recognize(m, day, grant=None):
     if m.kind == "audio" and m.transcript.strip():
-        return m.transcript, ai.extract(m.transcript, day, grant), config.ai_provider
+        return m.transcript, ai.extract(m.transcript, day, grant), ai.effective_provider(grant, "analyze")
     # Backend gate: image/audio recognition must never reach OpenAI without a
     # consumed, one-shot grant. Cancelling leaves the attachment stored locally.
     if not consent.allows(grant, "vision" if m.kind == "image" else "transcription"):
@@ -225,7 +225,7 @@ def recognize(m, day, grant=None):
             ).text.strip()
             if not text or len(text) > 12000 or "\x00" in text:
                 raise ValueError()
-            return text, None, config.ai_provider
+            return text, None, ai.effective_provider(grant, "transcription")
         with Image.open(BytesIO(m.payload)) as im:
             rgb = ImageOps.exif_transpose(im).convert("RGB")
             rgb.thumbnail((1600, 1600))

@@ -147,28 +147,22 @@ export function Detail({
       return;
     run(async () => {
       const extra = await payload(owner, edit);
-      const files = edit.attachments || [];
+      const body = {
+        content: edit.content,
+        record_date: edit.record_date,
+        version: edit.version,
+        ...extra,
+      };
       await withConsent(
         {
           operation: "analyze",
-          attachment_ids: files.map((a) => a.id),
-          attachment_kinds: files.map((a) => a.kind),
-          has_content: !!edit.content.trim(),
+          content: edit.content,
+          record_date: edit.record_date,
+          attachments: extra.attachments,
+          record_id: id,
+          version: edit.version,
         },
-        edit.content + (files.length ? "\n\n[附件] " + files.map((a) => a.kind).join("、") : ""),
-        (token) =>
-          api(
-            path,
-            {
-              content: edit.content,
-              record_date: edit.record_date,
-              version: edit.version,
-              ...extra,
-            },
-            "PUT",
-            undefined,
-            token,
-          ),
+        (token) => api(path, body, "PUT", undefined, token),
       );
       discard();
     });
@@ -301,7 +295,6 @@ export function Detail({
     try {
       await withConsent(
         { operation: "reprocess", record_id: id },
-        "本条记录正文与待处理附件",
         (token) => {
           timer = setTimeout(() => {
             timedOut = true;

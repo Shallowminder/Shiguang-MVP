@@ -129,6 +129,17 @@ def provider(grant=None, purpose="analyze") -> Provider:
     return DeepSeek()
 
 
+def effective_provider(grant=None, purpose="analyze") -> str:
+    """The service that actually produced the result, for source labelling.
+
+    A cancelled consent falls back to the local extractor/answerer, so facts
+    and answers must never be attributed to the external model.
+    """
+    if config.ai_provider == "mock":
+        return "mock"
+    return config.ai_provider if consent.allows(grant, purpose) else "local"
+
+
 def extract(content, day, grant=None):
     result = provider(grant, "analyze").generate(
         prompts.EXTRACT, {"content": content, "record_date": day}, Extraction

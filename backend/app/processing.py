@@ -54,7 +54,7 @@ def process(owner, rid, version, grant=None):
                 if key not in reviewed and f.source_quote not in reviewed_quotes:
                     db.add(
                         Fact(
-                            provider=config.ai_provider,
+                            provider=ai.effective_provider(grant, "analyze"),
                             user_id=owner,
                             record_id=rid,
                             **f.model_dump(),

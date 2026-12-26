@@ -30,18 +30,19 @@ def test_preview_and_issue_are_backend_derived(client, monkeypatch):
         "/consent/preview",
         json={
             "operation": "analyze",
-            "attachment_ids": [],
-            "attachment_kinds": [],
-            "has_content": True,
+            "content": "合成正文，窗边读书",
+            "record_date": "2026-11-18",
+            "attachments": [],
         },
     )
     assert p.status_code == 200
     info = p.json()
     assert info["required"] and info["provider"] == "deepseek"
     assert info["history_scope"] and info["descriptor"]
+    assert info["display"]["content"] == "合成正文，窗边读书"
     # A forged descriptor cannot obtain a token.
-    assert client.post("/consent", json={"descriptor": "0" * 32, "preview": info["preview"]}).status_code == 409
-    ok = client.post("/consent", json={"descriptor": info["descriptor"], "preview": info["preview"]})
+    assert client.post("/consent", json={"descriptor": "0" * 32}).status_code == 409
+    ok = client.post("/consent", json={"descriptor": info["descriptor"]})
     assert ok.status_code == 200 and ok.json()["token"]
 
 
@@ -68,12 +69,12 @@ def test_granted_call_passes_consumed_grant(client, monkeypatch):
         "/consent/preview",
         json={
             "operation": "analyze",
-            "attachment_ids": [],
-            "attachment_kinds": [],
-            "has_content": True,
+            "content": "合成正文，窗边读书",
+            "record_date": "2026-11-18",
+            "attachments": [],
         },
     ).json()
-    token = client.post("/consent", json={"descriptor": info["descriptor"], "preview": info["preview"]}).json()["token"]
+    token = client.post("/consent", json={"descriptor": info["descriptor"]}).json()["token"]
     seen = []
 
     def spy(grant=None, purpose="analyze"):

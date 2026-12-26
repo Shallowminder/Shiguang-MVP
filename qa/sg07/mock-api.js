@@ -13,6 +13,7 @@ fs.writeFileSync(LOG, '');
 const log = (s) => { try { fs.appendFileSync(LOG, s + '\n'); } catch {} };
 const state = { provider: 'mock', externalCalls: [] };
 const grants = new Map();
+const pending = new Map();
 
 const users = new Map();
 const sessions = new Map();
@@ -81,12 +82,13 @@ const FACT_RULES = [
   ['沿海', 'location', '在沿海散步'],
   ['咖啡', 'preference', '喜欢咖啡'],
 ];
-function extractFacts(r) {
+function extractFacts(r, grant) {
+  const label = state.provider === 'mock' ? 'mock' : (grant ? state.provider : 'local');
   const out = [];
   for (const [word, kind, content] of FACT_RULES) {
     if (r.content.includes(word)) {
       out.push({
-        id: uid('fact'), provider: 'mock', source_kind: 'text', media_id: null,
+        id: uid('fact'), provider: label, source_kind: 'text', media_id: null,
         confidence: 0.9, fact_type: kind, fact_content: content,
         source_quote: word, confirmation_status: 'pending',
       });
@@ -95,14 +97,14 @@ function extractFacts(r) {
   for (const a of r.attachments) {
     if (a.kind === 'image' && a.analyze) {
       out.push({
-        id: uid('fact'), provider: 'vision', source_kind: 'image', media_id: a.id,
+        id: uid('fact'), provider: grant ? 'vision' : label, source_kind: 'image', media_id: a.id,
         confidence: 0.7, fact_type: 'note', fact_content: '合成图片描述：窗边的一本书',
         source_quote: '合成图片描述：窗边的一本书', confirmation_status: 'pending',
       });
     }
     if (a.kind === 'audio' && a.transcript) {
       out.push({
-        id: uid('fact'), provider: 'mock', source_kind: 'audio', media_id: a.id,
+        id: uid('fact'), provider: label, source_kind: 'audio', media_id: a.id,
         confidence: 0.85, fact_type: 'note', fact_content: '录音转写：' + a.transcript,
         source_quote: a.transcript, confirmation_status: 'pending',
       });
@@ -183,7 +185,7 @@ http.createServer(async (req, res) => {
   if (p === '/__control') {
     if (req.method === 'POST' && data.reset) {
       users.clear(); sessions.clear(); records.clear(); tags.clear(); media.clear();
-      grants.clear(); state.externalCalls = []; seq = 0;
+      grants.clear(); pending.clear(); state.externalCalls = []; seq = 0;
     }
     if (req.method === 'POST' && data.provider) {
       state.provider = String(data.provider);
@@ -191,7 +193,7 @@ http.createServer(async (req, res) => {
     }
     return send(res, 200, {
       provider: state.provider, users: users.size, records: records.size,
-      tags: tags.size, media: media.size, grants: grants.size,
+      tags: tags.size, media: media.size, grants: grants.size, pending: pending.size,
       externalCalls: state.externalCalls,
     });
   }
@@ -224,7 +226,8 @@ http.createServer(async (req, res) => {
   const owner = user.id;
 
   if (p === '/consent/preview' && req.method === 'POST') {
-    const meta = previewMeta(data, owner);
+    const meta = scopeMeta(data, owner);
+    if (state.provider !== 'mock') pending.set(meta.descriptor, { owner, provider: state.provider, recipient: recipient(), purposes: meta.purposes });
     return send(res, 200, {
       required: state.provider !== 'mock',
       provider: state.provider,
@@ -232,19 +235,25 @@ http.createServer(async (req, res) => {
       data_types: meta.types,
       history_scope: meta.scope,
       descriptor: meta.descriptor,
-      preview: data,
+      purposes: meta.purposes,
+      display: meta.display,
     });
   }
   if (p === '/consent' && req.method === 'POST') {
-    const meta = previewMeta(data.preview || {}, owner);
-    if (meta.descriptor !== data.descriptor || state.provider === 'mock')
+    const p0 = pending.get(data.descriptor);
+    if (!p0 || p0.owner !== owner || p0.provider !== state.provider || p0.recipient !== recipient() || state.provider === 'mock')
       return send(res, 409, { detail: '发送范围已变化，请重新确认' });
     const token = 'tk' + crypto.randomBytes(12).toString('hex');
-    grants.set(token, { owner, provider: state.provider, descriptor: meta.descriptor, expires: Date.now() + 300000 });
-    log(`CONSENT-ISSUE descriptor=${meta.descriptor.slice(0, 8)}`);
-    return send(res, 200, { token, descriptor: meta.descriptor });
+    grants.set(token, { owner, provider: state.provider, descriptor: data.descriptor, recipient: p0.recipient, purposes: p0.purposes, expires: Date.now() + 300000 });
+    log(`CONSENT-ISSUE descriptor=${data.descriptor.slice(0, 8)}`);
+    return send(res, 200, { token, descriptor: data.descriptor });
   }
 
+  if (p === '/consent/revoke' && req.method === 'POST') {
+    const g = grants.get(data.token);
+    if (g && g.owner === owner) grants.delete(data.token);
+    return send(res, 200, { ok: true });
+  }
   if (p === '/tags' && req.method === 'GET') {
     return send(res, 200, [...tags.values()].filter((t) => t.owner === owner).map((t) => ({
       id: t.id, name: t.name, kind: t.kind, uses: t.uses, recent: t.recent,
@@ -313,10 +322,8 @@ http.createServer(async (req, res) => {
   }
   if (p === '/records' && req.method === 'POST') {
     const grant = consumeGrant(req, owner, {
-      operation: 'analyze',
-      attachment_ids: (data.attachments || []).map((a) => a.id),
-      attachment_kinds: (data.attachments || []).map((a) => a.kind),
-      has_content: !!String(data.content || '').trim(),
+      operation: 'analyze', content: data.content, record_date: data.record_date,
+      attachments: data.attachments || [],
     });
     external('analyze', grant, owner);
     const atts = [];
@@ -334,7 +341,7 @@ http.createServer(async (req, res) => {
       record_date: data.record_date, created_at: now, updated_at: now,
       marks: data.marks || [], body_choices: data.body_choices || {}, attachments: atts, facts: [],
     };
-    r.facts = extractFacts(r);
+    r.facts = extractFacts(r, grant);
     records.set(r.id, r);
     for (const m of marksOf(r)) if (m.source !== 'ai') tagFor(owner, m.name, m.kind, m.source).uses++;
     return send(res, 200, entry(r));
@@ -348,10 +355,8 @@ http.createServer(async (req, res) => {
     if (!action && req.method === 'PUT') {
       if (data.version && data.version !== r.version) return send(res, 409, { detail: '记录已更新，请重新打开' });
       const grant = consumeGrant(req, owner, {
-        operation: 'analyze',
-        attachment_ids: (data.attachments || []).map((a) => a.id),
-        attachment_kinds: (data.attachments || []).map((a) => a.kind),
-        has_content: !!String(data.content || '').trim(),
+        operation: 'analyze', content: data.content, record_date: data.record_date,
+        attachments: data.attachments || [], record_id: r.id, version: data.version,
       });
       external('analyze', grant, owner);
       r.content = String(data.content ?? r.content);
@@ -373,7 +378,7 @@ http.createServer(async (req, res) => {
     if (action === 'retry' && req.method === 'POST') {
       const grant = consumeGrant(req, owner, { operation: 'reprocess', record_id: r.id });
       external('reprocess', grant, owner);
-      r.facts = extractFacts(r); return send(res, 200, { ok: true });
+      r.facts = extractFacts(r, grant); return send(res, 200, { ok: true });
     }
     if (action === 'confirm' && req.method === 'POST') {
       for (const item of data || []) {
@@ -431,7 +436,7 @@ http.createServer(async (req, res) => {
     if (!hits.length) {
       return send(res, 200, {
         id: uid('ans'), message: '没有找到与这个问题相关的原文依据，我不能给出确定结论。',
-        sources: [], interpretation: '', degraded: false, provider: 'mock',
+        sources: [], interpretation: '', degraded: false, provider: state.provider === 'mock' ? 'mock' : (grant ? state.provider : 'local'),
       });
     }
     const sources = [];
@@ -448,7 +453,7 @@ http.createServer(async (req, res) => {
     return send(res, 200, {
       id: uid('ans'),
       message: '以下回答仅依据你已保存的原文与已确认记忆，请点击引用核对：\n' + hits.slice(0, 3).map((h) => '· ' + h.quote).join('\n'),
-      sources, interpretation: '以上为基于原文线索的整理，仅供参考。', degraded: false, provider: 'mock',
+      sources, interpretation: '以上为基于原文线索的整理，仅供参考。', degraded: false, provider: state.provider === 'mock' ? 'mock' : (grant ? state.provider : 'local'),
     });
   }
   if (p === '/feedback' && req.method === 'POST') return send(res, 200, { ok: true });
@@ -472,44 +477,88 @@ function fp(provider, operation, parts) {
     .update(provider + '|' + operation + '|' + [...new Set(parts)].sort().join('|'))
     .digest('hex').slice(0, 32);
 }
-function previewMeta(preview, owner) {
-  const op = preview.operation || 'analyze';
-  const parts = [], types = [];
-  let scope = '仅本次输入';
-  if (op === 'analyze') {
-    parts.push(...(preview.attachment_ids || []));
-    const kinds = new Set(preview.attachment_kinds || []);
-    if (preview.has_content) types.push('正文');
-    if (kinds.has('image')) types.push('图片');
-    if (kinds.has('audio')) types.push('录音');
-    scope = '本次记录与附件，不含其他历史记录';
-  } else if (op === 'reprocess') {
-    const r = owned(records.get(preview.record_id), owner);
-    parts.push(preview.record_id || '');
-    const pending = r ? r.attachments : [];
-    parts.push(...pending.map((a) => a.id));
-    if (pending.some((a) => a.kind === 'image')) types.push('图片');
-    if (pending.some((a) => a.kind === 'audio')) types.push('录音');
-    scope = `本条记录及 ${pending.length} 个待处理附件`;
-  } else {
-    const q = preview.q || '';
-    parts.push(crypto.createHash('sha256').update(q).digest('hex').slice(0, 16));
-    const top = searchHits(owner, q).slice(0, 6);
-    parts.push(...top.map((x) => x.id));
-    scope = `最多 ${top.length} 条历史记录片段及其已确认记忆`;
-    types.push('当前问题', '历史片段');
-  }
-  return { types, scope, descriptor: fp(state.provider, op, parts) };
+function recipient() {
+  return dig(state.provider + '|deepseek-flash|synthetic-media|synthetic-vision|synthetic-audio');
 }
-function consumeGrant(req, owner, preview) {
+function dig(x) {
+  return crypto.createHash('sha256').update(String(x || '')).digest('hex').slice(0, 32);
+}
+const PURPOSE_LABEL = { analyze: '正文线索整理', vision: '图片识别', transcription: '录音转写', answer: '依据历史片段生成回答' };
+// Scope digest mirrors the backend: content, record version, attachment bytes,
+// recognition purposes, history citations and real recipient services.
+function scopeMeta(scope, owner) {
+  const op = scope.operation || 'analyze';
+  const parts = ['recipient:' + recipient()], types = [], purposes = new Set();
+  const attachments = [], history = [];
+  let content = '', question = '', text = '仅本次输入';
+  if (op === 'analyze') {
+    content = String(scope.content || '');
+    parts.push('record_date:' + dig(scope.record_date));
+    if (content.trim()) { types.push('正文'); purposes.add('analyze'); parts.push('content:' + dig(content)); }
+    for (const a of scope.attachments || []) {
+      const blob = a.data || (media.has(a.id) ? media.get(a.id).data.toString('base64') : '');
+      const d = dig(blob + '|' + (a.transcript || ''));
+      parts.push(`att:${a.id}:${a.kind}:${!!a.analyze}:${d}`);
+      attachments.push({ id: a.id, kind: a.kind === 'image' ? '图片' : '录音', digest: d.slice(0, 12), recognize: !!a.analyze, bytes: blob.length, transcript: a.transcript || '' });
+      if (a.analyze) {
+        types.push(a.kind === 'image' ? '图片' : '录音');
+        purposes.add(a.kind === 'image' ? 'vision' : 'transcription');
+      }
+    }
+    if (scope.record_id) parts.push(`record:${scope.record_id}:${scope.version || ''}`);
+    text = '本次正文与附件，不含其他历史记录';
+  } else if (op === 'reprocess') {
+    const r = owned(records.get(scope.record_id), owner);
+    content = r ? r.content : '';
+    parts.push(`record:${scope.record_id}:${r ? r.version : ''}`, 'content:' + dig(content));
+    purposes.add('analyze'); types.push('正文');
+    const atts = r ? r.attachments : [];
+    for (const a of atts) {
+      const blob = media.has(a.id) ? media.get(a.id).data.toString('base64') : '';
+      const d = dig(blob + '|' + (a.transcript || ''));
+      parts.push(`att:${a.id}:${a.kind}:${d}`);
+      attachments.push({ id: a.id, kind: a.kind === 'image' ? '图片' : '录音', digest: d.slice(0, 12), recognize: true, bytes: blob.length, transcript: a.transcript || '' });
+      types.push(a.kind === 'image' ? '图片' : '录音');
+      purposes.add(a.kind === 'image' ? 'vision' : 'transcription');
+    }
+    text = `本条记录及 ${atts.length} 个待处理附件`;
+  } else {
+    question = String(scope.q || '');
+    parts.push('q:' + dig(question)); purposes.add('answer');
+    const top = searchHits(owner, question).slice(0, 6);
+    for (const h of top) {
+      parts.push(`hist:${h.id}:v1:${dig(h.quote)}`);
+      const facts = h.matched_facts.map((f) => {
+        parts.push(`fact:${f.id}:${dig(f.fact_content)}`);
+        return { content: f.fact_content, confirmed: true };
+      });
+      history.push({ record_date: h.record_date, quote: h.quote, facts });
+    }
+    text = `最多 ${top.length} 条历史记录片段及其已确认记忆`;
+    types.push('当前问题', '历史片段', '已确认记忆');
+  }
+  const sorted = [...purposes].sort();
+  for (const p of sorted) parts.push('purpose:' + p);
+  return {
+    types, scope: text, purposes: sorted,
+    display: {
+      content, question, attachments, history,
+      text_service: state.provider + ' / deepseek-flash',
+      media_service: 'synthetic-media / 图片:synthetic-vision / 录音:synthetic-audio',
+      purposes: sorted.map((x) => PURPOSE_LABEL[x]),
+    },
+    descriptor: fp(state.provider, op, parts),
+  };
+}
+function consumeGrant(req, owner, scope) {
   const token = req.headers['x-external-consent'];
   if (!token) return null;
   const grant = grants.get(token);
   grants.delete(token); // one-shot: duplicate submissions cannot be billed twice
   if (!grant || grant.owner !== owner || grant.expires < Date.now()) return null;
-  if (grant.provider !== state.provider) return null; // provider switch
-  const meta = previewMeta(preview, owner);
-  if (grant.descriptor !== meta.descriptor) return null; // wider scope
+  if (grant.provider !== state.provider || grant.recipient !== recipient()) return null;
+  const meta = scopeMeta(scope, owner);
+  if (grant.descriptor !== meta.descriptor) return null; // any content/scope change
   return grant;
 }
 function external(operation, grant, owner) {

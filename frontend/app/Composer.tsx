@@ -177,28 +177,16 @@ export function Composer({
     fail("");
     try {
       const { draft_id, content, record_date } = draft;
-      const files = draft.attachments || [];
+      const extra = await payload(owner, draft);
+      const body = { ...extra, draft_id, content, record_date };
       const r = await withConsent(
         {
           operation: "analyze",
-          attachment_ids: files.map((a) => a.id),
-          attachment_kinds: files.map((a) => a.kind),
-          has_content: !!content.trim(),
+          content,
+          record_date,
+          attachments: extra.attachments,
         },
-        content + (files.length ? "\n\n[附件] " + files.map((a) => a.kind).join("、") : ""),
-        async (token) =>
-          api<Entry>(
-            "/records",
-            {
-              ...(await payload(owner, draft)),
-              draft_id,
-              content,
-              record_date,
-            },
-            undefined,
-            undefined,
-            token,
-          ),
+        (token) => api<Entry>("/records", body, undefined, undefined, token),
       );
       if (!r?.id || r.content !== content || r.record_date !== record_date)
         throw Error("保存结果尚未确认。");

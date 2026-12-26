@@ -76,7 +76,6 @@ export function Chat({ open }: { open: (id: string, fid?: string) => void }) {
     try {
       const answer = await withConsent(
         { operation: "answer", q },
-        q,
         (token) => api<Answer>("/chat", { q }, undefined, undefined, token),
       );
       if (answer.failed) {

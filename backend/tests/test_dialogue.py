@@ -58,7 +58,7 @@ def test_change_requires_two_days(client):
     assert "无法确定" in a["message"]
 
 
-def test_sdk_grounded_answer_and_retry(client, monkeypatch):
+def test_sdk_grounded_answer_and_retry(client, monkeypatch, granted):
     import json
 
     import httpx2 as http
@@ -103,8 +103,9 @@ def test_sdk_grounded_answer_and_retry(client, monkeypatch):
     monkeypatch.setattr(config, "deepseek_api_key", SecretStr("test-only"))
     monkeypatch.setattr(config, "ai_provider", "deepseek")
     with http.Client(transport=http.MockTransport(handle)) as transport:
-        monkeypatch.setattr(ai, "provider", lambda: ai.DeepSeek(transport))
-        a = client.post("/chat", json={"q": "人工智能"}).json()
+        monkeypatch.setattr(ai, "provider", lambda grant=None, purpose="analyze": ai.DeepSeek(transport))
+        headers = granted({"operation": "answer", "q": "人工智能"})
+        a = client.post("/chat", json={"q": "人工智能"}, headers=headers).json()
         assert len(seen) == 2 and a["sources"][0]["id"] == rid
         assert a["sources"][0]["quote"] in text and a["interpretation"]
 

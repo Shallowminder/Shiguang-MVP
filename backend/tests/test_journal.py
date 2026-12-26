@@ -27,8 +27,8 @@ def file(kind):
     )
 
 
-def create(c, content="今天读书很开心", **kw):
-    r = c.post("/records", json=dict(content=content, record_date="2026-10-14", **kw))
+def create(c, content="今天读书很开心", headers=None, **kw):
+    r = c.post("/records", json=dict(content=content, record_date="2026-10-14", **kw), headers=headers)
     assert r.status_code == 200, r.text
     return "/records/" + r.json()["id"]
 
@@ -212,8 +212,13 @@ def test_media_isolation_and_transcript(client, monkeypatch):
     assert client.get("/media/" + audio["id"]).status_code == 404
 
 
-def test_media_failure_retry(client, monkeypatch):
+def test_media_failure_retry(client, monkeypatch, granted):
+    from conftest import consent_scope
+    from pydantic import SecretStr
     pic, audio = file("image"), file("audio")
+    monkeypatch.setattr(config, "ai_provider", "deepseek")
+    monkeypatch.setattr(config, "deepseek_api_key", SecretStr("test-only"))
+    monkeypatch.setattr(ai, "provider", lambda grant=None, purpose="analyze": ai.Mock())
     monkeypatch.setattr(config, "media_base_url", "http://localhost:10000/v1")
     monkeypatch.setattr(config, "vision_model", "test")
     monkeypatch.setattr(config, "transcription_model", "test")
@@ -222,7 +227,8 @@ def test_media_failure_retry(client, monkeypatch):
         raise RuntimeError("test")
 
     monkeypatch.setattr(media, "OpenAI", unavailable)
-    url = create(client, attachments=[dict(x, analyze=True) for x in [pic, audio]])
+    atts = [dict(x, analyze=True) for x in [pic, audio]]
+    url = create(client, headers=granted(consent_scope("今天读书很开心", "2026-10-14", atts)), attachments=atts)
     doc = client.get(url).json()
     assert all(a["status"] == "failed" for a in doc["attachments"])
     assert doc["record"]["content"] == "今天读书很开心"
@@ -268,7 +274,7 @@ def test_media_failure_retry(client, monkeypatch):
             )
 
     monkeypatch.setattr(media, "OpenAI", Fixture)
-    assert client.post(url + "/retry").is_success
+    assert client.post(url + "/retry", headers=granted({"operation": "reprocess", "record_id": url.rsplit("/", 1)[1]})).is_success
     doc = client.get(url).json()
     assert {a["status"] for a in doc["attachments"]} == {"ready"}
     assert sorted(

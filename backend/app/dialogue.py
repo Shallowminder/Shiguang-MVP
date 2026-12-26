@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from . import ai, prompts
+from . import ai, consent, prompts
 from .db import Fact, Media, Record, config, uid
 from .search import confirmed_facts, retrieve, terms
 
@@ -20,13 +20,16 @@ class Answer(BaseModel):
 def respond(db, owner, query, grant=None):
     hits = retrieve(db, owner, query)
     items = hits["results"][:6]
+    # "local" means no grant was consumed: the local answerer produced this
+    # result, so the same literal-match/citation rules as mock mode apply.
+    local = not consent.allows(grant, "answer")
     result = dict(
         id=uid(),
         message="现有记录不足，无法确定。",
         interpretation="",
         sources=[],
         degraded=hits["degraded"],
-        provider=config.ai_provider,
+        provider=ai.effective_provider(grant, "answer"),
     )
     if not items:
         return result
@@ -54,7 +57,7 @@ def respond(db, owner, query, grant=None):
             quote=x["quote"],
             facts=facts,
         )
-        if config.ai_provider == "mock":
+        if local:
             words = terms(query.q)
             source["matched"] = any(w in x["quote"].lower() for w in words)
             for fact in source["facts"]:
@@ -183,7 +186,7 @@ def respond(db, owner, query, grant=None):
             )
 
         refs = [max(first, key=relevance)]
-    elif config.ai_provider == "mock":
+    elif local:
         message = "本地演示模式仅展示匹配到的原文或已确认记忆，不生成进一步解读。"
     else:
         message = "以下是与你的问题相关的记录。"
