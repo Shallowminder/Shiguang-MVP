@@ -1,3 +1,5 @@
+import uuid
+
 from app.db import Session, User
 from app.main import app
 from fastapi.testclient import TestClient
@@ -35,6 +37,60 @@ def test_archive_filter(client):
         client.post("/archive", json=dict(query, start="2024-03-01")).status_code == 422
     )
     assert client.post("/archive", json={"offset": -1}).status_code == 422
+
+
+def test_archive_tags_batch(client):
+    rids = [
+        add(client, f"第{i}条 #雨天 #散步" if i < 3 else f"第{i}条")
+        for i in range(20)
+    ]
+    assert len(set(rids)) == 20
+    for rid in rids[:2]:
+        d = client.get("/records/" + rid).json()
+        r = d["record"]
+        assert (
+            client.put(
+                "/records/" + rid,
+                json={
+                    "content": r["content"],
+                    "record_date": r["record_date"],
+                    "version": r["version"],
+                    "marks": [{"kind": "topic", "name": "雨天", "source": "manual"}],
+                },
+            ).status_code
+            == 200
+        )
+    marks = client.get("/records/" + rids[0]).json()["marks"]
+    assert {"雨天", "散步"} <= {m["name"] for m in marks}
+    assert {m["source"] for m in marks if m["name"] == "雨天"} == {
+        "manual",
+        "markdown",
+    }
+    batch = client.post("/archive/tags", json={"ids": rids}).json()["labels"]
+    assert set(batch) == set(rids)
+    for rid in rids:
+        detail_names = list(dict.fromkeys(m["name"] for m in client.get("/records/" + rid).json()["marks"]))
+        assert batch[rid] == detail_names
+    assert set(batch[rids[0]]) == {"雨天", "散步"}
+    assert all(batch[rid] == [] for rid in rids[10:])
+    assert client.post("/archive/tags", json={"ids": []}).json() == {"labels": {}}
+    assert (
+        client.post(
+            "/archive/tags", json={"ids": [f"{i:032x}" for i in range(31)]}
+        ).status_code
+        == 422
+    )
+    other = TestClient(app, headers={"X-Journal": "1"})
+    name = "test_" + uuid.uuid4().hex
+    assert (
+        other.post("/register", json={"name": name, "password": "demo-password"}).status_code
+        == 200
+    )
+    assert other.post("/archive/tags", json={"ids": rids}).json()["labels"] == {
+        rid: [] for rid in rids
+    }
+    with Session.begin() as db:
+        db.execute(delete(User).where(User.name == name))
 
 
 def test_memory_history(client):

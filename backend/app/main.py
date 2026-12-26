@@ -26,7 +26,7 @@ from .db import (
     uid,
 )
 from . import tags, media
-from .db import TagLink, Media
+from .db import Tag, TagLink, Media
 from .dialogue import respond
 from .processing import process
 from .search import Query, related, retrieve
@@ -359,6 +359,37 @@ def archive(data: ArchiveQuery, db: DB, user: Me):
         .limit(31)
     ).all()
     return dict(items=rows[:30], more=len(rows) > 30, days=days)
+
+
+class TagBatch(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=30)
+
+
+@app.post("/archive/tags")
+def archive_tags(data: TagBatch, db: DB, user: Me):
+    """One account-scoped batch query for all visible archive row labels."""
+    if not data.ids:
+        return {"labels": {}}
+    wanted = set(data.ids)
+    rows = db.execute(
+        select(TagLink.record_id, Tag.name)
+        .join(Tag, TagLink.tag_id == Tag.id)
+        .join(Record, Record.id == TagLink.record_id)
+        .where(
+            TagLink.user_id == user.id,
+            Tag.user_id == user.id,
+            Record.user_id == user.id,
+            TagLink.record_id.in_(wanted),
+        )
+        .order_by(TagLink.created_at, Tag.name)
+    ).all()
+    labels: dict[str, list[str]] = {rid: [] for rid in wanted}
+    seen: dict[str, set[str]] = {rid: set() for rid in wanted}
+    for rid, name in rows:
+        if name not in seen[rid]:
+            seen[rid].add(name)
+            labels[rid].append(name)
+    return {"labels": labels}
 
 
 class MemoryQuery(Browse):
