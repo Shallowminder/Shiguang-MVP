@@ -59,6 +59,7 @@ jobs:
       AI_PROVIDER: "mock"
       COOKIE_SECURE: "false"
       DEEPSEEK_API_KEY: ""
+      PYTEST_ADDOPTS: "-rs"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -72,7 +73,3 @@ jobs:
         run: python backend/verify.py --quick
       - name: Legacy database migration test
         run: python qa/migrate_journal.py
-      - name: Skipped tests
-        run: |
-          echo "Skipped under EMBEDDING_MODEL=off (--quick):"
-          echo "- backend/tests/test_search.py::test_bge_pgvector: requires local BGE-M3 weights"
