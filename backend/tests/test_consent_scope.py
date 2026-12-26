@@ -117,25 +117,33 @@ def test_content_date_version_and_attachment_binding(client, monkeypatch):
     rid = r.json()["id"]
 
     # Any change of content / date / attachment bytes / purposes invalidates it.
-    changed = [
-        dict(content=TEXT + "改动", record_date=DAY, attachments=atts),
-        dict(content=TEXT, record_date="2026-11-19", attachments=atts),
-        dict(content=TEXT, record_date=DAY, attachments=[dict(atts[0], data=IMAGE_B)]),
-        dict(content=TEXT, record_date=DAY, attachments=[dict(atts[0], analyze=False)]),
+    # Each independent scenario uses a fresh, never-saved attachment id; the
+    # preview and its own submission keep that same id.
+    variants = [
+        lambda a: dict(content=TEXT + "改动", record_date=DAY, attachments=a),
+        lambda a: dict(content=TEXT, record_date="2026-11-19", attachments=a),
+        lambda a: dict(content=TEXT, record_date=DAY, attachments=[dict(a[0], data=IMAGE_B)]),
+        lambda a: dict(content=TEXT, record_date=DAY, attachments=[dict(a[0], analyze=False)]),
     ]
-    for body in changed:
-        t = token_for(client, scope)
+    for i, make in enumerate(variants):
+        fresh = [dict(atts[0], id=format(0xA0 + i, "032x"))]
+        t = token_for(client, consent_scope(TEXT, DAY, fresh))
         before = len(seen)
-        assert client.post("/records", json=body, headers={"X-External-Consent": t}).status_code == 200
+        assert client.post(
+            "/records", json=make(fresh), headers={"X-External-Consent": t}
+        ).status_code == 200
         assert len(seen) > before and seen[-1] is None
 
-    # Record version is part of the edit scope: a stale version cannot reuse it.
+    # Record version is part of the edit scope: preview must match the real PUT.
     doc = client.get("/records/" + rid).json()
-    edit_scope = consent_scope(TEXT, DAY, atts, rid=rid, version=doc["record"]["version"])
+    version = doc["record"]["version"]
+    edited = TEXT + "编辑后的正文更新。"
+    edit_scope = consent_scope(edited, DAY, [], rid=rid, version=version)
     t = token_for(client, edit_scope)
-    body = dict(content=TEXT, record_date=DAY, version=doc["record"]["version"], attachments=[])
+    body = dict(content=edited, record_date=DAY, version=version, attachments=[])
     assert client.put("/records/" + rid, json=body, headers={"X-External-Consent": t}).status_code == 200
     assert consent.allows(seen[-1], "analyze")
+    assert client.get("/records/" + rid).json()["record"]["content"] == edited
     t2 = token_for(client, edit_scope)
     assert client.put(
         "/records/" + rid,
@@ -145,6 +153,8 @@ def test_content_date_version_and_attachment_binding(client, monkeypatch):
 
 
 def test_recipient_history_and_account_binding(client, monkeypatch):
+    # A matching synthetic record so the target answerer logic is actually reached.
+    assert client.post("/records", json={"content": TEXT, "record_date": DAY}).status_code == 200
     enable_real(client, monkeypatch)
     scope = {"operation": "answer", "q": "人工智能"}
     info = preview(client, scope)
@@ -352,3 +362,56 @@ def test_confirmed_history_is_not_retrieved_twice(client, monkeypatch):
     before = len(seen)
     a = client.post("/chat", json={"q": "人工智能"}, headers={"X-External-Consent": token2}).json()
     assert len(seen) == before and a["provider"] == "local" and "重新确认" in a["message"]
+
+
+# --- Round 4: preview retrieval failure => zero outbound ------------------------
+
+def test_failed_history_preview_never_authorizes_external_send(client, monkeypatch):
+    assert client.post("/records", json={"content": TEXT, "record_date": DAY}).status_code == 200
+    enable_real(client, monkeypatch)
+    from app import dialogue, main
+
+    scope = {"operation": "answer", "q": "人工智能"}
+    # A token issued while retrieval was healthy must not be usable afterwards.
+    token = token_for(client, scope)
+    seen = []
+    monkeypatch.setattr(
+        ai, "provider",
+        lambda grant=None, purpose="analyze": (seen.append(grant), ai.Mock())[1],
+    )
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("synthetic history retrieval failure")
+
+    monkeypatch.setattr(main, "retrieve", broken)
+    # A failed preview cannot register a pending confirmation or mint a grant.
+    p = preview(client, scope)
+    assert p["history_scope"] == "历史片段范围暂不可用"
+    assert client.post("/consent", json={"descriptor": p["descriptor"]}).status_code == 409
+    # A live token must not turn into an outbound call without the exact snapshot.
+    a = client.post("/chat", json={"q": "人工智能"}, headers={"X-External-Consent": token})
+    assert a.status_code == 200 and a.json()["provider"] == "local"
+    assert seen and seen[-1] is None
+    assert all(not consent.allows(g, "answer") for g in seen)
+
+
+def test_respond_without_snapshot_forces_local_under_live_grant(client, monkeypatch):
+    assert client.post("/records", json={"content": TEXT, "record_date": DAY}).status_code == 200
+    enable_real(client, monkeypatch)
+    from app import dialogue
+    from app.db import Session
+    from app.search import Query
+
+    owner = client.get("/me").json()["id"]
+    seen = []
+    monkeypatch.setattr(
+        ai, "provider",
+        lambda grant=None, purpose="analyze": (seen.append(grant), ai.Mock())[1],
+    )
+    token = consent.issue(owner, "deepseek", "a" * 32, {"answer"})
+    grant = consent.consume(owner, token, "a" * 32)
+    assert consent.allows(grant, "answer")
+    with Session() as db:
+        r = dialogue.respond(db, owner, Query(q="人工智能"), grant, None)
+    assert r["provider"] == "local"
+    assert seen and all(not consent.allows(g, "answer") for g in seen)

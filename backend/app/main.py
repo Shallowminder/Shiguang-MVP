@@ -283,6 +283,9 @@ def consent_meta(db, user, data: ConsentRequest):
     descriptor = consent.fingerprint(provider, data.operation, parts)
     return dict(
         answer_scope=answer_scope,
+        # An answer preview whose history retrieval failed cannot be confirmed:
+        # there is no exact snapshot to bind the grant to.
+        previewable=data.operation != "answer" or answer_scope is not None,
         required=provider != "mock",
         provider=provider,
         purpose=PURPOSE_TEXT[data.operation],
@@ -312,13 +315,15 @@ def answer_grant(request, db, user, q: str):
     """Consume the grant and keep the exact history snapshot the user confirmed."""
     meta = consent_meta(db, user, ConsentRequest(operation="answer", q=q))
     grant = consent.consume(user.id, request.headers.get("x-external-consent"), meta["descriptor"])
+    if meta["answer_scope"] is None:
+        return None, None  # history preview failed: consume the token, forbid outbound
     return grant, meta["answer_scope"]
 
 
 @app.post("/consent/preview")
 def consent_preview(data: ConsentRequest, db: DB, user: Me):
     meta = consent_meta(db, user, data)
-    if meta["required"]:
+    if meta["required"] and meta["previewable"]:
         consent.note_preview(user.id, meta["descriptor"], meta["provider"], set(meta["purposes"]))
     return {
         k: meta[k]

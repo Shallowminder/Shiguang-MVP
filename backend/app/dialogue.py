@@ -41,6 +41,10 @@ def snapshot_current(db, owner, items, snapshot_facts):
 
 
 def respond(db, owner, query, grant=None, confirmed=None):
+    # A live grant without the exact confirmed snapshot must never re-retrieve
+    # history and then call the external service under that authorization.
+    if confirmed is None and consent.allows(grant, "answer"):
+        grant = None
     # When a valid grant exists, send exactly the snapshot the user confirmed;
     # never run a second retrieval that could produce different sources.
     snapshot = confirmed if consent.allows(grant, "answer") else None
