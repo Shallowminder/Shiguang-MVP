@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select, func
 from sqlalchemy.orm import defer
 
-from . import ai, prompts
+from . import ai, consent, prompts
 from .db import Media, Fact, Feedback, Record, Session, TagLink, config
 
 LIMIT = 6 * 1024 * 1024
@@ -200,9 +200,13 @@ class Observation(ai.Extraction):
     description: str = Field(min_length=1, max_length=12000, pattern=r"^[^\x00]*$")
 
 
-def recognize(m, day):
+def recognize(m, day, grant=None):
     if m.kind == "audio" and m.transcript.strip():
-        return m.transcript, ai.extract(m.transcript, day), config.ai_provider
+        return m.transcript, ai.extract(m.transcript, day, grant), ai.effective_provider(grant, "analyze")
+    # Backend gate: image/audio recognition must never reach OpenAI without a
+    # consumed, one-shot grant. Cancelling leaves the attachment stored locally.
+    if not consent.allows(grant, "vision" if m.kind == "image" else "transcription"):
+        raise NotImplementedError
     if not capabilities()[m.kind]:
         raise NotImplementedError
     with OpenAI(
@@ -221,7 +225,7 @@ def recognize(m, day):
             ).text.strip()
             if not text or len(text) > 12000 or "\x00" in text:
                 raise ValueError()
-            return text, None, config.ai_provider
+            return text, None, ai.effective_provider(grant, "transcription")
         with Image.open(BytesIO(m.payload)) as im:
             rgb = ImageOps.exif_transpose(im).convert("RGB")
             rgb.thumbnail((1600, 1600))
@@ -256,7 +260,7 @@ def recognize(m, day):
         return obs.description, facts, "vision"
 
 
-def process(owner, rid, version):
+def process(owner, rid, version, grant=None):
     target = select(Record).where(
         Record.id == rid, Record.user_id == owner, Record.version == version
     )
@@ -285,9 +289,9 @@ def process(owner, rid, version):
             db.expunge(m)
         text = m.transcript
         try:
-            text, facts, provider = recognize(m, day)
+            text, facts, provider = recognize(m, day, grant)
             if facts is None:
-                facts = ai.extract(text, day)
+                facts = ai.extract(text, day, grant)
             status = "ready"
         except NotImplementedError:
             status = "unsupported"

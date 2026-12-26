@@ -19,11 +19,14 @@ let owner = "";
 export function bindAccount(id: string) {
   owner = id;
 }
+
 export async function api<T = any>(
   path: string,
   data?: unknown,
   method = data === undefined ? "GET" : "POST",
   signal?: AbortSignal,
+  /** One-shot external-send grant; attached only to the outbound request. */
+  consent?: string,
 ): Promise<T> {
   let r: Response;
   try {
@@ -35,6 +38,7 @@ export async function api<T = any>(
         "Content-Type": "application/json",
         "X-Journal": "1",
         ...(owner ? { "X-Journal-Owner": owner } : {}),
+        ...(consent ? { "X-External-Consent": consent } : {}),
       },
       body: JSON.stringify(data),
     });

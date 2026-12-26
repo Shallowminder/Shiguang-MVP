@@ -27,3 +27,27 @@ def client():
         yield c
     with Session.begin() as db:
         db.execute(delete(User).where(User.name == name))
+
+
+def consent_scope(content, day, attachments=None, rid=None, version=None):
+    """The exact outgoing scope, mirrored from the real request body."""
+    return {
+        "operation": "analyze",
+        "content": content,
+        "record_date": day,
+        "attachments": attachments or [],
+        **({"record_id": rid, "version": version} if rid else {}),
+    }
+
+
+@pytest.fixture
+def granted(client):
+    """Issue a real one-shot grant through the backend consent protocol."""
+    def issue(scope):
+        info = client.post("/consent/preview", json=scope)
+        assert info.status_code == 200, info.text
+        assert info.json()["required"]
+        r = client.post("/consent", json={"descriptor": info.json()["descriptor"]})
+        assert r.status_code == 200, r.text
+        return {"X-External-Consent": r.json()["token"]}
+    return issue

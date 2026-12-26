@@ -5,7 +5,7 @@ from typing import Literal, Protocol
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 
-from . import prompts
+from . import consent, prompts
 from .db import config
 
 
@@ -122,12 +122,26 @@ class Mock:
         return Extraction(facts=facts[:16])
 
 
-def provider() -> Provider:
-    return Mock() if config.ai_provider == "mock" else DeepSeek()
+def provider(grant=None, purpose="analyze") -> Provider:
+    # Backend gate: no valid one-shot grant => local/mock processing only.
+    if not consent.allows(grant, purpose):
+        return Mock()
+    return DeepSeek()
 
 
-def extract(content, day):
-    result = provider().generate(
+def effective_provider(grant=None, purpose="analyze") -> str:
+    """The service that actually produced the result, for source labelling.
+
+    A cancelled consent falls back to the local extractor/answerer, so facts
+    and answers must never be attributed to the external model.
+    """
+    if config.ai_provider == "mock":
+        return "mock"
+    return config.ai_provider if consent.allows(grant, purpose) else "local"
+
+
+def extract(content, day, grant=None):
+    result = provider(grant, "analyze").generate(
         prompts.EXTRACT, {"content": content, "record_date": day}, Extraction
     )
     valid = [

@@ -4,7 +4,7 @@ from . import ai, vectors
 from .db import Embedding, Fact, Feedback, Record, Session, config
 
 
-def process(owner, rid, version):
+def process(owner, rid, version, grant=None):
     # Never hold the record lock during network or model work.
     target = select(Record).where(
         Record.user_id == owner, Record.id == rid, Record.version == version
@@ -15,7 +15,7 @@ def process(owner, rid, version):
             return
         text, day = row.content, row.record_date.isoformat()
     try:
-        facts = ai.extract(text, day) if text.strip() else []
+        facts = ai.extract(text, day, grant) if text.strip() else []
     except Exception:
         facts = None
     with Session.begin() as db:
@@ -54,7 +54,7 @@ def process(owner, rid, version):
                 if key not in reviewed and f.source_quote not in reviewed_quotes:
                     db.add(
                         Fact(
-                            provider=config.ai_provider,
+                            provider=ai.effective_provider(grant, "analyze"),
                             user_id=owner,
                             record_id=rid,
                             **f.model_dump(),

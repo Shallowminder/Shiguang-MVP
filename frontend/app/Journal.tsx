@@ -10,6 +10,7 @@ import { Orbit, LockKeyhole, ArrowRight } from "lucide-react";
 import { Composer } from "./Composer";
 import { Archive } from "./Archive";
 import { api, bindAccount, Entry } from "./api";
+import { ConsentDialog } from "./consent";
 
 const logo = (
   <Link href="/" className="logo">
@@ -238,6 +239,7 @@ export function Journal({ section = 0 }: { section?: number }) {
             {err} <button onClick={() => refresh()}>重试</button>
           </p>
         )}
+        <ConsentDialog />
         {selected && (
           <Detail
             key={selected.id}

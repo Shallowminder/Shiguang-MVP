@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { X, ChevronRight } from "lucide-react";
 import { api, Entry } from "./api";
+import { withConsent } from "./consent";
 import {
   hasPendingProcessing,
   nextPollStep,
@@ -146,15 +147,22 @@ export function Detail({
       return;
     run(async () => {
       const extra = await payload(owner, edit);
-      await api(
-        path,
+      const body = {
+        content: edit.content,
+        record_date: edit.record_date,
+        version: edit.version,
+        ...extra,
+      };
+      await withConsent(
         {
+          operation: "analyze",
           content: edit.content,
           record_date: edit.record_date,
+          attachments: extra.attachments,
+          record_id: id,
           version: edit.version,
-          ...extra,
         },
-        "PUT",
+        (token) => api(path, body, "PUT", undefined, token),
       );
       discard();
     });
@@ -279,14 +287,22 @@ export function Detail({
     abort.current = null;
     const controller = new AbortController();
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, RETRY_TIMEOUT_MS);
+    // Start the timeout only when the request is actually sent, not while the
+    // consent dialog is open, so the existing 10s guard keeps its meaning.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     wait(true);
     error("");
     try {
-      await api(path + "/retry", {}, "POST", controller.signal);
+      await withConsent(
+        { operation: "reprocess", record_id: id },
+        (token) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, RETRY_TIMEOUT_MS);
+          return api(path + "/retry", {}, "POST", controller.signal, token);
+        },
+      );
       if (!alive.current) return;
       poll.current = { startedAt: Date.now(), attempt: 0, pausedAt: 0 };
       setStalled(false);

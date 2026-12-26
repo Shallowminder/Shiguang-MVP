@@ -2,16 +2,17 @@ import json
 
 import httpx2 as http
 from app import ai
+from tests.conftest import consent_scope
 from app.db import config
 from pydantic import SecretStr
 
 text = "最近我开始对人工智能产生很大兴趣。以前我觉得自己应该沿着会计专业继续发展，但最近越来越想接触计算机、算法和技术。我发现自己好像一直对新事物充满好奇。"
 
 
-def add(c, content=text, day="2026-11-16"):
-    return c.post("/records", json={"content": content, "record_date": day}).json()[
-        "id"
-    ]
+def add(c, content=text, day="2026-11-16", headers=None):
+    return c.post(
+        "/records", json={"content": content, "record_date": day}, headers=headers
+    ).json()["id"]
 
 
 def test_user_review(client):
@@ -36,7 +37,7 @@ def test_user_review(client):
     )
 
 
-def test_sdk_transport(client, monkeypatch):
+def test_sdk_transport(client, monkeypatch, granted):
     requests = []
 
     def handle(req):
@@ -73,11 +74,12 @@ def test_sdk_transport(client, monkeypatch):
     monkeypatch.setattr(config, "deepseek_api_key", SecretStr("test-only"))
     monkeypatch.setattr(config, "ai_provider", "deepseek")
     with http.Client(transport=http.MockTransport(handle)) as transport:
-        monkeypatch.setattr(ai, "provider", lambda: ai.DeepSeek(transport))
-        url = "/records/" + add(client)
+        monkeypatch.setattr(ai, "provider", lambda grant=None, purpose="analyze": ai.DeepSeek(transport))
+        headers = granted(consent_scope(text, "2026-11-16"))
+        url = "/records/" + add(client, headers=headers)
         row = client.get(url).json()["record"]
         assert row["processing_status"] == "failed" and row["content"] == text
-        client.post(url + "/retry")
+        client.post(url + "/retry", headers=granted({"operation": "reprocess", "record_id": url.rsplit("/", 1)[1]}))
         data = client.get(url).json()
         assert len(requests) == 2 and data["record"]["processing_status"] == "ready"
         assert data["facts"][0]["provider"] == "deepseek"

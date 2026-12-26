@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { ArrowUp, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Source, Hit } from "./Memory";
 import { api } from "./api";
+import { withConsent } from "./consent";
 type Answer = {
   id: string;
   message: string;
@@ -73,7 +74,10 @@ export function Chat({ open }: { open: (id: string, fid?: string) => void }) {
     wait(true);
     error("");
     try {
-      const answer = await api<Answer>("/chat", { q });
+      const answer = await withConsent(
+        { operation: "answer", q },
+        (token) => api<Answer>("/chat", { q }, undefined, undefined, token),
+      );
       if (answer.failed) {
         error(answer.message);
         return;

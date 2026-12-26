@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import secrets
 from datetime import date, timedelta, datetime
@@ -25,11 +26,11 @@ from .db import (
     session,
     uid,
 )
-from . import tags, media
+from . import consent, tags, media
 from .db import Tag, TagLink, Media
 from .dialogue import respond
 from .processing import process
-from .search import Query, related, retrieve
+from .search import Query, confirmed_facts, related, retrieve
 
 app = FastAPI(title="拾光", docs_url=None, redoc_url=None)
 DB = Annotated[DBSession, Depends(session)]
@@ -136,6 +137,220 @@ def mode():
     return {"provider": config.ai_provider}
 
 
+class ConsentRequest(BaseModel):
+    """The exact outgoing scope. The same body is used by preview and by the
+    real request, so the backend can re-derive the descriptor from what is
+    actually sent instead of trusting a client-supplied digest."""
+
+    operation: Literal["analyze", "reprocess", "answer"]
+    content: str | None = Field(None, max_length=12000)
+    attachments: list[media.Upload] | None = Field(None, max_length=8)
+    record_id: str | None = None
+    version: str | None = None
+    q: str | None = Field(None, max_length=600)
+    record_date: str | None = None
+
+
+class ConsentGrant(BaseModel):
+    descriptor: str
+
+
+class ConsentRevoke(BaseModel):
+    token: str
+
+
+PURPOSE_TEXT = {
+    "analyze": "整理正文线索并识别本次附件",
+    "reprocess": "重新处理本条记录及待处理附件",
+    "answer": "依据历史片段回答问题",
+}
+PURPOSE_LABEL = {
+    "analyze": "正文线索整理",
+    "vision": "图片识别",
+    "transcription": "录音转写",
+    "answer": "依据历史片段生成回答",
+}
+
+
+def _dig(text: str | None) -> str:
+    return hashlib.sha256((text or "").encode()).hexdigest()[:32]
+
+
+def consent_meta(db, user, data: ConsentRequest):
+    """Backend-derived, content-bound scope. Grants/logs never keep raw text."""
+    provider = config.ai_provider
+    recipient = consent.recipient_digest()
+    parts = ["recipient:" + recipient]
+    purposes: set[str] = set()
+    types: list[str] = []
+    attachments: list[dict] = []
+    history: list[dict] = []
+    content_text = ""
+    scope_text = "仅本次输入"
+    answer_scope = None
+    if data.operation == "analyze":
+        content_text = data.content or ""
+        parts.append("record_date:" + _dig(data.record_date))
+        if content_text.strip():
+            types.append("正文")
+            purposes.add("analyze")
+            parts.append("content:" + _dig(content_text))
+        for a in data.attachments or []:
+            blob = a.data or ""
+            if not blob:
+                # An already stored attachment: bind to its stored bytes too.
+                payload = db.scalar(
+                    select(Media.payload).where(Media.user_id == user.id, Media.id == a.id)
+                )
+                blob = base64.b64encode(payload).decode() if payload else ""
+            digest = _dig(blob + "|" + a.transcript)
+            parts.append(f"att:{a.id}:{a.kind}:{a.analyze}:{digest}")
+            attachments.append(
+                dict(
+                    id=a.id,
+                    kind="图片" if a.kind == "image" else "录音",
+                    digest=digest[:12],
+                    recognize=bool(a.analyze),
+                    bytes=len(blob),
+                    transcript=a.transcript,
+                )
+            )
+            if a.analyze:
+                types.append("图片" if a.kind == "image" else "录音")
+                purposes.add("vision" if a.kind == "image" else "transcription")
+        if data.record_id:
+            parts.append(f"record:{data.record_id}:{data.version or ''}")
+        scope_text = "本次正文与附件，不含其他历史记录"
+    elif data.operation == "reprocess":
+        rid = data.record_id or ""
+        row = owned(db, user, rid)
+        content_text = row.content
+        parts += [f"record:{rid}:{row.version}", "content:" + _dig(row.content)]
+        purposes.add("analyze")
+        types.append("正文")
+        pending = db.execute(
+            select(Media.id, Media.kind, Media.payload, Media.transcript).where(
+                Media.user_id == user.id,
+                Media.record_id == rid,
+                Media.status.in_(("pending", "failed", "unsupported")),
+            )
+        ).all()
+        for mid, kind, payload, transcript in pending:
+            blob = base64.b64encode(payload).decode() if payload else ""
+            digest = _dig(blob + "|" + (transcript or ""))
+            parts.append(f"att:{mid}:{kind}:{digest}")
+            attachments.append(
+                dict(
+                    id=str(mid),
+                    kind="图片" if kind == "image" else "录音",
+                    digest=digest[:12],
+                    recognize=True,
+                    bytes=len(blob),
+                    transcript=transcript or "",
+                )
+            )
+            types.append("图片" if kind == "image" else "录音")
+            purposes.add("vision" if kind == "image" else "transcription")
+        scope_text = f"本条记录及 {len(pending)} 个待处理附件"
+    else:
+        q = data.q or ""
+        parts.append("q:" + _dig(q))
+        purposes.add("answer")
+        try:
+            hits = retrieve(db, user.id, Query(q=q))
+            top = hits["results"][:6]
+            facts = confirmed_facts(db, user.id, [x["id"] for x in top])
+            answer_scope = dict(
+                items=top,
+                facts=facts,
+                flags={k: hits[k] for k in ("degraded", "changes", "earliest")},
+            )
+            for x in top:
+                parts.append(f"hist:{x['id']}:{x['version']}:{_dig(x['quote'])}")
+                shown = []
+                for f in facts.get(x["id"], []):
+                    parts.append(f"fact:{f['id']}:{_dig(f['fact_content'])}")
+                    shown.append(dict(content=f["fact_content"], confirmed=True))
+                history.append(
+                    dict(record_date=x["record_date"], quote=x["quote"], facts=shown)
+                )
+            scope_text = f"最多 {len(top)} 条历史记录片段及其已确认记忆"
+        except Exception:
+            answer_scope = None
+            scope_text = "历史片段范围暂不可用"
+        types += ["当前问题", "历史片段", "已确认记忆"]
+    parts.extend("purpose:" + p for p in sorted(purposes))
+    descriptor = consent.fingerprint(provider, data.operation, parts)
+    return dict(
+        answer_scope=answer_scope,
+        # An answer preview whose history retrieval failed cannot be confirmed:
+        # there is no exact snapshot to bind the grant to.
+        previewable=data.operation != "answer" or answer_scope is not None,
+        required=provider != "mock",
+        provider=provider,
+        purpose=PURPOSE_TEXT[data.operation],
+        data_types=types,
+        history_scope=scope_text,
+        descriptor=descriptor,
+        purposes=sorted(purposes),
+        display=dict(
+            content=content_text,
+            question=data.q or "",
+            attachments=attachments,
+            history=history,
+            text_service=f"{config.ai_provider} / {config.deepseek_model}",
+            media_service=f"{config.media_base_url or '未配置'} / 图片:{config.vision_model or '未配置'} / 录音:{config.transcription_model or '未配置'}",
+            purposes=[PURPOSE_LABEL[p] for p in sorted(purposes)],
+        ),
+    )
+
+
+def grant_for(request, db, user, scope: ConsentRequest):
+    """Consume the one-shot grant, bound to the freshly derived real scope."""
+    meta = consent_meta(db, user, scope)
+    return consent.consume(user.id, request.headers.get("x-external-consent"), meta["descriptor"])
+
+
+def answer_grant(request, db, user, q: str):
+    """Consume the grant and keep the exact history snapshot the user confirmed."""
+    meta = consent_meta(db, user, ConsentRequest(operation="answer", q=q))
+    grant = consent.consume(user.id, request.headers.get("x-external-consent"), meta["descriptor"])
+    if meta["answer_scope"] is None:
+        return None, None  # history preview failed: consume the token, forbid outbound
+    return grant, meta["answer_scope"]
+
+
+@app.post("/consent/preview")
+def consent_preview(data: ConsentRequest, db: DB, user: Me):
+    meta = consent_meta(db, user, data)
+    if meta["required"] and meta["previewable"]:
+        consent.note_preview(user.id, meta["descriptor"], meta["provider"], set(meta["purposes"]))
+    return {
+        k: meta[k]
+        for k in (
+            "required", "provider", "purpose", "data_types",
+            "history_scope", "descriptor", "purposes", "display",
+        )
+    }
+
+
+@app.post("/consent")
+def consent_issue(data: ConsentGrant, db: DB, user: Me):
+    pending = consent.take_preview(user.id, data.descriptor)
+    if not pending:
+        raise HTTPException(409, "发送范围已变化，请重新确认")
+    token = consent.issue(
+        user.id, config.ai_provider, data.descriptor, set(pending["purposes"]), pending["recipient"]
+    )
+    return {"token": token, "descriptor": data.descriptor}
+
+
+@app.post("/consent/revoke")
+def consent_revoke(data: ConsentRevoke, user: Me):
+    consent.revoke(user.id, data.token)
+    return {"ok": True}
+
+
 class Entry(BaseModel):
     content: str = Field(max_length=12000, pattern=r"^[^\x00]*$")
     record_date: date
@@ -175,13 +390,27 @@ def owned(db, user, rid, lock=False):
     return row
 
 
-def save(db, row, tasks, extract=True):
+def save(db, row, tasks, extract=True, grant=None):
     db.add(row)
     db.commit()
+    # Background tasks inherit the consumed grant; without one they only do
+    # local processing, so no /retry, task or other route can bypass consent.
     if extract:
-        tasks.add_task(process, row.user_id, row.id, row.version)
-    tasks.add_task(media.process, row.user_id, row.id, row.version)
+        tasks.add_task(process, row.user_id, row.id, row.version, grant)
+    tasks.add_task(media.process, row.user_id, row.id, row.version, grant)
     return row
+
+
+def entry_scope(data, rid=None) -> ConsentRequest:
+    """Rebuild the consent scope from the real request body, never from client claims."""
+    return ConsentRequest(
+        operation="analyze",
+        content=data.content,
+        attachments=data.attachments,
+        record_date=data.record_date.isoformat(),
+        record_id=rid,
+        version=data.version if rid else None,
+    )
 
 
 class NewEntry(Entry):
@@ -189,8 +418,9 @@ class NewEntry(Entry):
 
 
 @app.post("/records")
-def create(data: NewEntry, db: DB, user: Me, tasks: BackgroundTasks):
+def create(data: NewEntry, request: Request, db: DB, user: Me, tasks: BackgroundTasks):
     data.validate_input()
+    grant = grant_for(request, db, user, entry_scope(data))
     row = Record(user_id=user.id, content=data.content, record_date=data.record_date)
     if data.draft_id:
         row.id = digest(user.id + ":" + data.draft_id)[:32]
@@ -210,7 +440,7 @@ def create(data: NewEntry, db: DB, user: Me, tasks: BackgroundTasks):
             raise HTTPException(409, "此草稿已提交且记录有变化，请先核对我的记录")
         return existing
     enrich(db, row, data)
-    return save(db, row, tasks)
+    return save(db, row, tasks, grant=grant)
 
 
 @app.get("/tags")
@@ -510,8 +740,11 @@ def detail(rid: str, db: DB, user: Me):
 
 
 @app.put("/records/{rid}")
-def edit(rid: str, data: Entry, db: DB, user: Me, tasks: BackgroundTasks):
+def edit(
+    rid: str, data: Entry, request: Request, db: DB, user: Me, tasks: BackgroundTasks
+):
     row = owned(db, user, rid, True)
+    grant = grant_for(request, db, user, entry_scope(data, rid))
     if data.version != row.version:
         raise HTTPException(409, "记录已变化，请重新打开后编辑")
     data.validate_input()
@@ -528,7 +761,7 @@ def edit(rid: str, data: Entry, db: DB, user: Me, tasks: BackgroundTasks):
     row.content, row.record_date = data.content, data.record_date
     row.version, row.updated_at, row.draft_digest = uid(), now(), "edited"
     enrich(db, row, data)
-    return save(db, row, tasks, replace or row.processing_status == "pending")
+    return save(db, row, tasks, replace or row.processing_status == "pending", grant)
 
 
 @app.delete("/records/{rid}")
@@ -539,8 +772,9 @@ def remove(rid: str, db: DB, user: Me):
 
 
 @app.post("/records/{rid}/retry")
-def retry(rid: str, db: DB, user: Me, tasks: BackgroundTasks):
+def retry(rid: str, request: Request, db: DB, user: Me, tasks: BackgroundTasks):
     row = owned(db, user, rid, True)
+    grant = grant_for(request, db, user, ConsentRequest(operation="reprocess", record_id=rid))
     for m in db.scalars(
         select(Media).where(
             *media.scope(row), Media.status.in_(["failed", "unsupported"])
@@ -548,7 +782,7 @@ def retry(rid: str, db: DB, user: Me, tasks: BackgroundTasks):
     ):
         m.status = "pending"
     row.version, row.processing_status = uid(), "pending"
-    return save(db, row, tasks)
+    return save(db, row, tasks, grant=grant)
 
 
 class Review(BaseModel):
@@ -628,8 +862,9 @@ def search(data: Query, db: DB, user: Me):
 
 
 @app.post("/chat")
-def chat(data: Query, db: DB, user: Me):
-    return respond(db, user.id, data)
+def chat(data: Query, request: Request, db: DB, user: Me):
+    grant, snapshot = answer_grant(request, db, user, data.q)
+    return respond(db, user.id, data, grant, snapshot)
 
 
 class Rating(BaseModel):
