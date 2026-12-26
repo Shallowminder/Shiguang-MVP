@@ -1,0 +1,78 @@
+name: Shiguang CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend (npm ci / check / build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript check
+        run: npm run check
+      - name: Production build
+        run: npm run build
+
+  backend:
+    name: Backend (isolated PostgreSQL + pgvector)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: slowly
+          POSTGRES_USER: slowly
+          POSTGRES_PASSWORD: slowly
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U slowly -d slowly"
+          --health-interval 3s
+          --health-timeout 4s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://slowly:slowly@127.0.0.1:5432/slowly
+      TEST_DATABASE_URL: postgresql+psycopg://slowly:slowly@127.0.0.1:5432/slowly
+      EMBEDDING_MODEL: "off"
+      AI_PROVIDER: "mock"
+      COOKIE_SECURE: "false"
+      DEEPSEEK_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Quick migrations and pytest (synthetic data, mock model)
+        run: python backend/verify.py --quick
+      - name: Legacy database migration test
+        run: python qa/migrate_journal.py
+      - name: Skipped tests
+        run: |
+          echo "Skipped under EMBEDDING_MODEL=off (--quick):"
+          echo "- backend/tests/test_search.py::test_bge_pgvector: requires local BGE-M3 weights"
