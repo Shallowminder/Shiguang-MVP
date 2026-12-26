@@ -457,6 +457,75 @@ async function main() {
           retryCount: snap.retryCount });
       await page.close();
     }
+
+    // P. Round 4: POST /retry hangs -> timeout releases busy/retryGuard, allows close & 重新查看, no auto repeat
+    await control({ detailMode: 'persistent-pending', pendingKind: 'record', retryMode: 'hang' });
+    {
+      const page = await browser.newPage();
+      await openDetail(page);
+      await page.waitForTimeout(1500);
+      const closeBtn = page.getByRole('button', { name: '关闭', exact: true });
+      const recheckBtn = page.getByRole('button', { name: '重新查看', exact: true }).first();
+      page.once('dialog', (d) => d.accept());
+      await page.getByRole('button', { name: '重新处理', exact: true }).click();
+      await page.waitForTimeout(300);
+      const busyCloseDisabled = await closeBtn.isDisabled();
+      await page.locator('dialog.entry-detail [role=alert]')
+        .filter({ hasText: '重新处理请求超时' }).waitFor({ timeout: 13000 });
+      const alertText = await page.locator('dialog.entry-detail [role=alert]').innerText();
+      const afterTimeout = await snapshot();
+      const closeEnabled = await closeBtn.isEnabled();
+      const recheckEnabled = await recheckBtn.isEnabled();
+      await recheckBtn.click();
+      await page.waitForTimeout(1200);
+      const afterRecheck = await snapshot();
+      await closeBtn.click();
+      await page.locator('dialog.entry-detail').waitFor({ state: 'detached' });
+      const beforeIdle = await snapshot();
+      await page.waitForTimeout(3000);
+      const afterIdle = await snapshot();
+      record('retry-post-timeout-releases-ui',
+        busyCloseDisabled === true && closeEnabled && recheckEnabled &&
+          alertText.includes('后台可能仍在处理') && alertText.includes('请勿重复提交') &&
+          afterTimeout.retryCount === 1 && afterTimeout.retryAbortCount === 1 &&
+          afterRecheck.getCount > afterTimeout.getCount && afterRecheck.retryCount === 1 &&
+          afterIdle.retryCount === 1 && afterIdle.getCount === beforeIdle.getCount,
+        { closeDisabledDuringRetry: busyCloseDisabled, closeEnabledAfterTimeout: closeEnabled,
+          recheckEnabledAfterTimeout: recheckEnabled, timeoutMessage: alertText,
+          retryCount: afterTimeout.retryCount, retryAbortCount: afterTimeout.retryAbortCount,
+          getBeforeRecheck: afterTimeout.getCount, getAfterRecheck: afterRecheck.getCount,
+          getAfterClose: afterIdle.getCount });
+      await page.close();
+    }
+
+    // Q. Round 4: last GET timeout must not exceed remaining 60s polling budget
+    await control({ detailMode: 'hang-after', hangAtGet: 9, pendingKind: 'record' });
+    {
+      const page = await browser.newPage();
+      await openDetail(page);
+      await page.waitForTimeout(63000);
+      const snap = await snapshot();
+      const text = await page.locator('dialog.entry-detail').innerText();
+      const start = snap.getTimes[0];
+      const lastGet = snap.getTimes[snap.getTimes.length - 1];
+      const lastAbort = snap.getAbortTimes[snap.getAbortTimes.length - 1] || 0;
+      const budgetAtLastGet = 60 - (lastGet - start);
+      const overrun = Number((lastAbort - lastGet - budgetAtLastGet).toFixed(2));
+      const totalElapsed = Number((lastAbort - start).toFixed(2));
+      await page.waitForTimeout(8000);
+      const after = await snapshot();
+      record('last-get-timeout-within-60s-budget',
+        snap.getCount === 9 && snap.getAbortTimes.length >= 1 &&
+          totalElapsed <= 60.8 && totalElapsed >= 58.5 && overrun <= 0.8 &&
+          text.includes('整理超时，可点击「重新处理」重试。') &&
+          snap.retryCount === 0 && after.getCount === snap.getCount,
+        { getCount: snap.getCount, start, lastGet, lastAbort,
+          budgetAtLastGet: Number(budgetAtLastGet.toFixed(2)),
+          actualTimeout: Number((lastAbort - lastGet).toFixed(2)),
+          totalElapsed, overrun, retryCount: snap.retryCount,
+          getAfterExtra8s: after.getCount, stalledShown: text.includes('整理超时') });
+      await page.close();
+    }
   } finally {
     await browser.close();
     fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results, null, 2));

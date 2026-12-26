@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { X, ChevronRight } from "lucide-react";
 import { api, Entry } from "./api";
-import { hasPendingProcessing, nextPollDelay, REQUEST_TIMEOUT_MS } from "./polling";
+import {
+  hasPendingProcessing,
+  nextPollStep,
+  POLL_BUDGET_MS,
+  REQUEST_TIMEOUT_MS,
+  RETRY_TIMEOUT_MS,
+} from "./polling";
 
 import { Inspector } from "./Inspector";
 import { jumpToHeading } from "./markdown";
@@ -199,7 +205,7 @@ export function Detail({
     if (edit) cancel();
     close();
   }
-  async function load() {
+  async function load(timeoutMs = REQUEST_TIMEOUT_MS) {
     const seq = ++request.current;
     const controller = new AbortController();
     abort.current?.abort();
@@ -208,7 +214,7 @@ export function Detail({
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, REQUEST_TIMEOUT_MS);
+    }, timeoutMs);
     try {
       const result = await api<DetailData>(
         path,
@@ -253,14 +259,37 @@ export function Detail({
     )
       return;
     retryGuard.current = true;
+    request.current++;
+    abort.current?.abort();
+    abort.current = null;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, RETRY_TIMEOUT_MS);
+    wait(true);
+    error("");
     try {
-      const ok = await run(() => api(path + "/retry", {}));
-      if (ok) {
-        poll.current = { startedAt: Date.now(), attempt: 0, pausedAt: 0 };
-        setStalled(false);
-      }
+      await api(path + "/retry", {}, "POST", controller.signal);
+      if (!alive.current) return;
+      poll.current = { startedAt: Date.now(), attempt: 0, pausedAt: 0 };
+      setStalled(false);
+      changed(false);
+      await load();
+    } catch (e) {
+      if (!alive.current) return;
+      if (timedOut) {
+        error(
+          "重新处理请求超时，后台可能仍在处理。原文仍已保存，请勿重复提交；可关闭弹窗或点击「重新查看」查看状态。",
+        );
+      } else error((e as Error).message);
     } finally {
-      retryGuard.current = false;
+      clearTimeout(timer);
+      if (alive.current) {
+        wait(false);
+        retryGuard.current = false;
+      }
     }
   }
   useEffect(() => {
@@ -288,18 +317,23 @@ export function Detail({
       poll.current.pausedAt = 0;
     }
     if (stalled || !analyzing) return;
-    const delay = nextPollDelay(
+    const step = nextPollStep(
       Date.now() - poll.current.startedAt,
       poll.current.attempt,
     );
-    if (delay === null) {
+    if (!step) {
       setStalled(true);
       return;
     }
     const i = setTimeout(() => {
+      const remaining = POLL_BUDGET_MS - (Date.now() - poll.current.startedAt);
+      if (remaining <= 0) {
+        setStalled(true);
+        return;
+      }
       poll.current.attempt += 1;
-      load();
-    }, delay);
+      load(Math.min(step.timeout, remaining));
+    }, step.delay);
     return () => clearTimeout(i);
   }, [data, busy, edit, editingFactId, analyzing, stalled]);
   async function run(fn: () => Promise<unknown>, remove = false) {

@@ -184,9 +184,23 @@ def run(p, api):
     expect(fact("开心")).to_contain_text(change)
     expect(page.locator("article")).to_have_text(original)
     print("PASS E4 login again")
+    # 重新处理必须先经二次确认：取消时零次 POST /retry；确认时保留原有验收断言。
+    retry_posts = []
+    page.on(
+        "request",
+        lambda r: retry_posts.append(r.url)
+        if r.url.endswith("/retry") and r.method == "POST"
+        else None,
+    )
+    page.once("dialog", lambda d: d.dismiss())
+    button("重新处理").click()
+    page.wait_for_timeout(400)
+    assert not retry_posts, retry_posts
+    page.once("dialog", lambda d: d.accept())
     with page.expect_response(lambda r: r.url.endswith("/retry")) as retry:
         button("重新处理").click()
     assert retry.value.ok
+    assert len(retry_posts) == 1, retry_posts
     for _ in range(50):
         if call(path)["record"]["processing_status"] == "ready":
             break

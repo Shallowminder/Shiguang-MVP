@@ -3,6 +3,7 @@
 export const POLL_INTERVALS_MS = [1600, 3200, 6400, 8000] as const;
 export const POLL_BUDGET_MS = 60_000;
 export const REQUEST_TIMEOUT_MS = 10_000;
+export const RETRY_TIMEOUT_MS = 10_000;
 
 export type PendingState = {
   record?: { processing_status?: string };
@@ -22,8 +23,15 @@ export function pollDelay(attempt: number): number {
   ];
 }
 
-/** Returns the next delay in ms, or null once the 60s budget is exhausted. */
-export function nextPollDelay(elapsedMs: number, attempt: number): number | null {
+export type PollStep = { delay: number; timeout: number };
+
+/**
+ * Returns the next delay and its request abort timeout so that the GET finishes
+ * within the 60s budget, or null once no request can fit in the remaining time.
+ */
+export function nextPollStep(elapsedMs: number, attempt: number): PollStep | null {
   const delay = pollDelay(attempt);
-  return elapsedMs + delay > POLL_BUDGET_MS ? null : delay;
+  const remaining = POLL_BUDGET_MS - elapsedMs - delay;
+  if (remaining <= 0) return null;
+  return { delay, timeout: Math.min(REQUEST_TIMEOUT_MS, remaining) };
 }

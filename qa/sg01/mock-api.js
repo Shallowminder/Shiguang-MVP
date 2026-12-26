@@ -14,16 +14,22 @@ const OWNER = 'synthowner0000000000000000000001';
 const MEDIA = 'synthmedia00000000000000000000001';
 
 const defaults = {
-  detailMode: 'persistent-pending', // persistent-pending | slow | network-error | hang | attachment-failed | recover-after-retry
+  detailMode: 'persistent-pending', // persistent-pending | slow | network-error | hang | hang-after | attachment-failed | recover-after-retry
   pendingKind: 'record', // record | attachment
   slowMs: 0,
+  hangAtGet: 0, // when detailMode='hang-after', GET #hangAtGet never responds
   version: 'v1',
   processingStatus: 'pending',
   attachmentStatus: 'pending',
   factStatus: 'confirmed',
+  retryMode: 'normal', // normal | hang
   retryCount: 0,
+  retryTimes: [],
+  retryAbortCount: 0,
+  retryAbortTimes: [],
   getCount: 0,
   getTimes: [],
+  getAbortTimes: [],
   abortCount: 0,
   confirmCount: 0,
   recoverAfterRetry: false,
@@ -156,9 +162,18 @@ const server = http.createServer((req, res) => {
   if (pathname === '/records/' + RID && req.method === 'GET') {
     state.getCount++;
     state.getTimes.push(Date.now() / 1000);
-    log(`GET ${pathname} #${state.getCount} mode=${state.detailMode} pending=${state.pendingKind}`);
+    const getNo = state.getCount;
+    log(`GET ${pathname} #${getNo} mode=${state.detailMode} pending=${state.pendingKind}`);
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        state.getAbortTimes.push(Date.now() / 1000);
+        log(`GET #${getNo} aborted by client`);
+      }
+    });
     if (state.detailMode === 'network-error') return send(res, 503, { detail: '模拟网络中断' });
-    if (state.detailMode === 'hang') return; // Never respond; client must abort on its own timeout.
+    // Never respond; client must abort on its own timeout.
+    if (state.detailMode === 'hang' ||
+        (state.detailMode === 'hang-after' && getNo === state.hangAtGet)) return;
     const delay = state.detailMode === 'slow' ? state.slowMs : 0;
     setTimeout(() => {
       if (res.writableEnded || res.destroyed) return;
@@ -168,7 +183,17 @@ const server = http.createServer((req, res) => {
   }
   if (pathname === '/records/' + RID + '/retry' && req.method === 'POST') {
     state.retryCount++;
-    log(`POST /retry #${state.retryCount}`);
+    state.retryTimes.push(Date.now() / 1000);
+    const retryNo = state.retryCount;
+    log(`POST /retry #${retryNo} mode=${state.retryMode}`);
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        state.retryAbortCount++;
+        state.retryAbortTimes.push(Date.now() / 1000);
+        log(`POST /retry #${retryNo} aborted by client`);
+      }
+    });
+    if (state.retryMode === 'hang') return; // Client must abort on its own timeout.
     if (state.recoverAfterRetry) {
       state.version = 'v2-' + state.retryCount;
       state.processingStatus = 'ready';
