@@ -219,12 +219,17 @@ export function Detail({
       if (seq === request.current && alive.current) {
         set(result);
         error("");
+        if (!hasPendingProcessing(result)) setStalled(false);
       }
     } catch (e) {
       if (seq !== request.current || !alive.current) return;
       if (timedOut) {
         setStalled(true);
-        error("读取超时，原文仍已保存。可重新查看或重新处理。");
+        error(
+          data
+            ? "读取超时，原文仍已保存。可重新查看或重新处理。"
+            : "读取超时，原文仍已保存。请点击「重新查看」重试。",
+        );
       } else {
         error((e as Error).message);
       }
@@ -234,13 +239,13 @@ export function Detail({
     }
   }
   function refreshView() {
-    if (busy || edit || editingFactId || retryGuard.current) return;
+    if (busy || uploading || edit || editingFactId || retryGuard.current) return;
     poll.current = { startedAt: Date.now(), attempt: 0, pausedAt: 0 };
     setStalled(false);
     load();
   }
   async function retryProcessing() {
-    if (!data || busy || edit || editingFactId || retryGuard.current) return;
+    if (!data || busy || uploading || edit || editingFactId || retryGuard.current) return;
     if (
       !confirm(
         "重新处理会重新提取正文与附件信息，可能再次调用模型。确认继续？",
@@ -259,6 +264,7 @@ export function Detail({
     }
   }
   useEffect(() => {
+    alive.current = true;
     modal.current?.showModal();
     poll.current = { startedAt: Date.now(), attempt: 0, pausedAt: 0 };
     setStalled(false);
@@ -494,14 +500,14 @@ export function Detail({
                     <div className="flex gap-3">
                       <button
                         className="link"
-                        disabled={!!edit || !!editingFactId}
+                        disabled={uploading || !!edit || !!editingFactId}
                         onClick={refreshView}
                       >
                         重新查看
                       </button>
                       <button
                         className="link"
-                        disabled={!!edit || !!editingFactId}
+                        disabled={uploading || !!edit || !!editingFactId}
                         onClick={retryProcessing}
                       >
                         重新处理
