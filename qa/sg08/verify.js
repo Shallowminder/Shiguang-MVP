@@ -57,6 +57,9 @@ async function main() {
   const userA = 'qa_sg08_a';
   const userB = 'qa_sg08_b';
   let original = '';
+  // Editor's FINAL full body before saving (includes auto-inserted image link).
+  let savedContent = '';
+  const RECORD_DATE = '2026-11-16';
 
   async function login(name, register = false) {
     if (register) await btn('第一次来？创建账号').click();
@@ -103,6 +106,12 @@ async function main() {
       await page.locator('input[aria-label="图片文件"]').setInputFiles({ name: 'synth.png', mimeType: 'image/png', buffer: PNG });
       await page.locator('input[aria-label="音频文件"]').setInputFiles({ name: 'synth.wav', mimeType: 'audio/wav', buffer: WAV });
       await page.getByLabel('语音转写').fill('窗边的安静录音');
+      // Wait until the image link has been auto-inserted, then capture the editor's final full body.
+      await page.waitForFunction(
+        () => document.querySelector('[aria-label="记录正文"]')?.value.includes('![图片]'),
+        null, { timeout: 8000 },
+      );
+      savedContent = await body().inputValue();
       const [resp] = await Promise.all([
         page.waitForResponse((r) => r.url().endsWith('/api/records') && r.request().method() === 'POST'),
         btn('保存记录').click(),
@@ -111,11 +120,13 @@ async function main() {
       await page.locator('dialog article').waitFor({ state: 'visible' });
       const html = await page.locator('dialog article').innerHTML();
       const detail = await api('/records/' + recId);
+      const exactContent = detail.record.content === savedContent;
       const ok = html.includes('<h1') && html.includes('<strong>窗边</strong>') && html.includes('<blockquote') &&
         detail.attachments.length === 2 && detail.marks.some((m) => m.name === '上海' && m.source === 'markdown') &&
-        detail.marks.some((m) => m.name === '阅读') && detail.record.content.startsWith(original);
+        detail.marks.some((m) => m.name === '阅读') &&
+        savedContent !== original && savedContent.includes('![图片]') && exactContent;
       await shot('S2-detail');
-      return { id: recId, markdownRendered: html.includes('<h1'), tags: detail.marks.map((m) => m.name), attachments: detail.attachments.length, imageLinkAutoInserted: detail.record.content.includes('![图片]'), ok };
+      return { id: recId, markdownRendered: html.includes('<h1'), tags: detail.marks.map((m) => m.name), attachments: detail.attachments.length, finalDraftLength: savedContent.length, imageLinkInFinalDraft: savedContent.includes('![图片]'), exactContentSaved: exactContent, ok };
     });
 
     await scenario('S3 save-refresh-reopen-consistency', async () => {
@@ -125,8 +136,14 @@ async function main() {
       await openRecordByText('周末的片段');
       const article = (await page.locator('dialog article').textContent()).trim();
       const d = await api('/records/' + recId);
-      const ok = d.record.content.startsWith(original) && d.record.record_date === '2026-11-16' && article.includes('窗边') && d.attachments.length === 2;
-      return { date: d.record.record_date, exactContent: d.record.content === original, attachments: d.attachments.length, ok };
+      const apiExact = d.record.content === savedContent;
+      // Reopen the editor and compare its full body character-for-character.
+      await btn('编辑原文').click();
+      const editorValue = await page.locator('dialog').getByLabel('记录正文').inputValue();
+      await page.locator('dialog').getByRole('button', { name: '取消', exact: true }).click();
+      const editorExact = editorValue === savedContent;
+      const ok = apiExact && editorExact && d.record.record_date === RECORD_DATE && article.includes('窗边') && d.attachments.length === 2;
+      return { date: d.record.record_date, apiExactContent: apiExact, editorExactContent: editorExact, editorBodyLength: editorValue.length, attachments: d.attachments.length, ok };
     });
 
     await scenario('S4 edit-draft-recovery-interruption', async () => {
@@ -187,9 +204,33 @@ async function main() {
       const timelineCount = await page.locator('.timeline .row').count();
       const tagLabels = (await page.locator('.row-labels').first().textContent()).trim();
       await btn('日历').click();
-      await btn('上个月').click();
+      // Month-independent navigation: anchor on "今天", then hop to the record's month.
+      const monthLabel = () => page.locator('section.month strong').first().textContent();
+      const monthIndex = (t) => {
+        const m = /(\d{4})\s*年\s*(\d{1,2})\s*月/.exec(t || '');
+        return m ? Number(m[1]) * 12 + Number(m[2]) : NaN;
+      };
+      const targetMonth = Number(RECORD_DATE.slice(0, 4)) * 12 + Number(RECORD_DATE.slice(5, 7));
+      await page.getByRole('button', { name: '今天', exact: true }).click();
+      await page.waitForTimeout(150);
+      let hops = 0;
+      while (monthIndex(await monthLabel()) !== targetMonth && hops < 36) {
+        await btn(monthIndex(await monthLabel()) > targetMonth ? '上个月' : '下个月').click();
+        await page.waitForTimeout(120);
+        hops++;
+      }
+      const monthReached = monthIndex(await monthLabel()) === targetMonth;
+      const dayBtn = page.locator('section.month button[aria-label^="' + RECORD_DATE + '"]');
+      // marks are cleared while /archive is loading; wait for the month's data to settle.
+      await page.waitForFunction(
+        (d) => !!document.querySelector('section.month button[aria-label^="' + d + '"].marked'),
+        RECORD_DATE, { timeout: 8000 },
+      );
+      const dayMarked = ((await dayBtn.getAttribute('class')) || '').includes('marked');
+      await dayBtn.click();
       await page.waitForTimeout(350);
       const marked = await page.locator('.marked').count();
+      const dayRows = await page.locator('.timeline .row').count();
       await page.getByLabel('搜索原文').fill('');
       await link('我的记忆');
       await page.getByRole('button', { name: '检索', exact: true }).click();
@@ -199,8 +240,31 @@ async function main() {
       await page.waitForTimeout(300);
       const searchHits = await page.locator('.source').count();
       await shot('S6-search');
-      const ok = timelineCount >= 1 && marked >= 1 && tagLabels.includes('上海') && searchHits >= 1;
-      return { timelineCount, markedDates: marked, rowLabels: tagLabels, keywordHits: searchHits, ok };
+      const ok = timelineCount >= 1 && marked >= 1 && tagLabels.includes('上海') && searchHits >= 1 &&
+        monthReached && dayMarked && dayRows >= 1;
+      return { timelineCount, markedDates: marked, rowLabels: tagLabels, keywordHits: searchHits,
+        calendarMonthReached: monthReached, calendarHops: hops, targetDayMarked: dayMarked, dayRows, ok };
+    });
+
+    await scenario('S13 tag-filter-hit-exclusion-and-reset', async () => {
+      await nav('我的记录');
+      if ((await btn('时间轴').getAttribute('aria-pressed')) === 'false') await btn('时间轴').click();
+      await page.getByLabel('搜索原文').fill('');
+      await page.waitForTimeout(350);
+      const allRows = await page.locator('.timeline .row').allTextContents();
+      const baseline = allRows.length;
+      await page.locator('.tag-library summary').click();
+      await page.locator('.tag-library details .tokens button').filter({ hasText: '上海' }).first().click();
+      await page.waitForTimeout(450);
+      const filteredRows = await page.locator('.timeline .row').allTextContents();
+      const targetHit = filteredRows.length === 1 && filteredRows[0].includes('周末的片段');
+      const unrelatedExcluded = !filteredRows.some((t) => t.includes('沿海散步'));
+      await page.locator('.tag-library > .tokens button').filter({ hasText: '#上海' }).first().click();
+      await page.waitForTimeout(450);
+      const restoredRows = await page.locator('.timeline .row').allTextContents();
+      const restored = restoredRows.length === baseline && restoredRows.some((t) => t.includes('沿海散步'));
+      const ok = baseline >= 2 && targetHit && unrelatedExcluded && restored;
+      return { baseline, filtered: filteredRows.length, targetHit, unrelatedExcluded, restored: restoredRows.length, filterReset: restored, ok };
     });
 
     await scenario('S7 chat-citation-opens-correct-source', async () => {
@@ -217,7 +281,10 @@ async function main() {
       return { sources, openedMatchesOriginal: text.includes('窗边') && text.includes('还想再来这里'), ok };
     });
 
-    await scenario('S8 no-evidence-no-definitive-answer', async () => {
+    await scenario('S8 mock-refusal-display-only', async () => {
+      // ONLY verifies the synthetic mock API's refusal display in the UI.
+      // Real backend refusal logic (backend/app/dialogue.py respond(): "现有记录不足，无法确定。")
+      // is covered by backend/tests/test_dialogue.py::test_unknown, pending Codex isolated-PG verification.
       await btn('关闭').click();
       await link('记忆对话');
       if (await btn('清空对话').isVisible().catch(() => false)) await btn('清空对话').click();
@@ -227,7 +294,8 @@ async function main() {
       const text = await page.locator('.thread').textContent();
       const sources = await page.locator('.thread .source').count();
       const ok = text.includes('不能给出确定结论') && sources === 0;
-      return { refusesDeterministic: text.includes('不能给出确定结论'), sources, ok };
+      return { layer: 'synthetic-mock-frontend', refusesDeterministic: text.includes('不能给出确定结论'), sources,
+        backendRefusalLogic: 'pending-codex-verification', backendTest: 'backend/tests/test_dialogue.py::test_unknown', ok };
     });
 
     await scenario('S9 cross-account-isolation', async () => {
@@ -304,7 +372,7 @@ async function main() {
     await browser.close();
     const failed = results.filter((r) => !r.pass).length;
     console.log(`TOTAL=${results.length} PASS=${results.length - failed} FAIL=${failed}`);
-    if (failed || results.length !== 12) process.exitCode = 1;
+    if (failed || results.length !== 13) process.exitCode = 1;
   }
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });
